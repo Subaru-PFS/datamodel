@@ -1,4 +1,5 @@
 import os
+from typing import Type
 import numpy as np
 from enum import IntFlag
 
@@ -161,7 +162,6 @@ class StarFluxTable(FluxTable):
                          norm_error=norm_error,
                          norm_model=norm_model,
                          mask=mask)
-
         self.wavelength = wavelength
         self.flux = flux
         self.error = error
