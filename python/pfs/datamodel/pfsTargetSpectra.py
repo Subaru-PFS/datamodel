@@ -130,10 +130,6 @@ class PfsTargetSpectra(Mapping[Target, PfsFiberArray]):
         """Read a collection of spectra from a FITS file, optionally
         filtered by keyword arguments.
 
-        A subset of the spectra may be read by specifying ``objId`` (and
-        optionally ``catId``). Only the selected spectra are read from the
-        file, which is much faster than reading everything.
-
         Parameters
         ----------
         filename : `str`
@@ -177,8 +173,8 @@ class PfsTargetSpectra(Mapping[Target, PfsFiberArray]):
                         # Different for each spectrum, such as flux, do filter
                         return hdu.data[mask].astype(dtype)
             elif isinstance(hdu, BinTableHDU):
-                # This is a special case of storing variable length arrays in a table.
-                # Rows of 2D arrays are stored as columns of a table (e.g. covariance)
+                # This is a special case of storing arrays in a table.
+                # Rows of the arrays are stored as columns of a table.
                 numRows = len(hdu.data.dtype)
                 if "row_0" in hdu.data.dtype.names:
                     data: List[np.ndarray] = []
@@ -186,13 +182,10 @@ class PfsTargetSpectra(Mapping[Target, PfsFiberArray]):
                         data.append(np.array([hdu.data[f"row_{jj}"][ii] for jj in range(numRows)], dtype=dtype))
                     return data
                 if numRows == 1:
-                    # 1D array stored as a single column
-                    if mask is None:
-                        return [row["value"].astype(dtype) for row in hdu.data]
-                    else:
-                        return [row.astype(dtype) for row in hdu.data["value"][mask]]
+                    # Single row, such as wavelength fixed wavelength
+                    return [row["value"].astype(dtype) for row in hdu.data]
                 else:
-                    # 2D array stored as multiple columns
+                    # One row per spectrum, such as flux
                     data: List[np.ndarray] = []
                     if mask is not None:
                         index = np.where(mask)[0]
@@ -220,13 +213,7 @@ class PfsTargetSpectra(Mapping[Target, PfsFiberArray]):
             for key, value in kwargs.items():
                 if key not in targetHdu.columns.names:
                     raise KeyError(f"Keyword argument '{key}' not found in TARGET HDU.")
-                
-                if targetHdu.dtype[key].kind == "V":
-                    # Handle variable length string columns
-                    m = np.array([''.join(v) for v in targetHdu[key]]) == value
-                else:
-                    m = np.array(targetHdu[key]) == value
-                
+                m = targetHdu[key] == value
                 mask = m if mask is None else mask & m
 
             targetFluxHdu = fits["TARGETFLUX"].data
