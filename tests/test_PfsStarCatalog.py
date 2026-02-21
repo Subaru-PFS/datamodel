@@ -10,6 +10,7 @@ from pfs.datamodel import PfsStarCatalog, StarCatalogTable, StarPhotometryTable
 from pfs.datamodel.pfsTable import Column
 
 
+
 class PfsStarCatalogTestCase(lsst.utils.tests.TestCase):
     """ Check the format of example datamodel files are
         consistent with that specified in the corresponding
