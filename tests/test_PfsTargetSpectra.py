@@ -309,6 +309,10 @@ class PfsTargetSpectraTestCase(lsst.utils.tests.TestCase):
             self.assertTargetEqual(target, spectra[target.objId].target)
             self.assertPfsFiberArrayEqual(spectrum, spectra[target.objId])
 
+            # Lookup by numpy integer objId
+            self.assertIn(np.int64(target.objId), spectra)
+            self.assertTargetEqual(target, spectra[np.int64(target.objId)].target)
+
             # Lookup by catId, objId
             self.assertTargetEqual(target, spectra[target.catId, target.objId].target)
             self.assertPfsFiberArrayEqual(spectrum, spectra[target.catId, target.objId])
