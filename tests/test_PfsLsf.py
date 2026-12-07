@@ -8,6 +8,7 @@ import numpy as np
 import lsst.utils.tests
 
 from pfs.datamodel.pfsLsf import PfsArmLsfData, PfsLsf, PfsLsfInput, PfsLsfSurface
+from pfs.datamodel.tests import assertPickleRoundTrip
 
 
 def makeArm(rng, arm="r", spectrograph=1, kind="disk", numFibers=5):
@@ -125,6 +126,32 @@ class PfsLsfTestCase(lsst.utils.tests.TestCase):
                 self.assertEqual(getattr(got, name), getattr(expect, name), name)
             for name in ("indexPositions", "indexSamples", "weightValues"):
                 np.testing.assert_array_equal(getattr(got, name), getattr(expect, name), err_msg=name)
+
+    def testPickle(self):
+        """Test pickling of the LSF of a single detector and a combination"""
+        lsf = PfsLsf([makeArm(self.rng)])
+        copy = assertPickleRoundTrip(self, lsf)
+        self.assertArmsEqual(copy.arms[0], lsf.arms[0])
+
+        arms = [makeArm(self.rng, "b", 1, "gaussian"), makeArm(self.rng, "r", 1)]
+        inputs = [
+            PfsLsfInput(
+                spectrum=0,
+                armIndex=armIndex,
+                fiberId=int(arms[armIndex].fiberId[0]),
+                order=3,
+                indexPositions=np.array([10, 74, 138, 140]),
+                indexSamples=self.rng.uniform(0, 4000, size=4),
+                indexMaxError=1.0e-4,
+                weightMinIndex=10,
+                weightMaxIndex=140,
+                weightBinSize=50,
+                weightValues=self.rng.uniform(size=3).astype(np.float32),
+            ) for armIndex in range(2)
+        ]
+        lsf = PfsLsf(arms, inputs)
+        copy = assertPickleRoundTrip(self, lsf)
+        self.assertTrue(copy.isCombined)
 
 
 class TestMemory(lsst.utils.tests.MemoryTestCase):

@@ -13,6 +13,7 @@ from pfs.datamodel import FluxTable, MaskHelper, Observations, Target, TargetTyp
 from pfs.datamodel import PfsFiberArray, PfsObject
 from pfs.datamodel.pfsTargetSpectra import PfsTargetSpectra
 from pfs.datamodel.drp import PfsCoadd
+from pfs.datamodel.tests import assertPickleRoundTrip
 
 display = None
 
@@ -358,6 +359,29 @@ class PfsTargetSpectraTestCase(lsst.utils.tests.TestCase):
             # Check that the DAMD_VER is present
             with astropy.io.fits.open(filename) as hdus:
                 self.assertIn("DAMD_VER", hdus[0].header)
+
+    def testPickle(self):
+        """Test pickling of PfsCoadd and its components"""
+        spectra = self.makePfsTargetSpectra(list(range(5)))
+        copy = assertPickleRoundTrip(self, spectra)
+        self.assertPfsTargetSpectraEqual(copy, spectra)
+        self.assertEqual(copy[3].target.objId, 3)  # Lookups work
+
+        spectra.lsf = makeLsf(np.arange(len(spectra)), 1000)
+        copy = assertPickleRoundTrip(self, spectra)
+        self.assertPfsTargetSpectraEqual(copy, spectra)
+
+        # Individual spectrum (a PfsObject) and its components
+        spectrum = spectra[3]
+        copy = assertPickleRoundTrip(self, spectrum)
+        self.assertPfsFiberArrayEqual(copy, spectrum)
+        self.assertTargetEqual(assertPickleRoundTrip(self, spectrum.target), spectrum.target)
+        self.assertObservationsEqual(
+            assertPickleRoundTrip(self, spectrum.observations), spectrum.observations
+        )
+        self.assertFlagsEqual(assertPickleRoundTrip(self, spectrum.flags), spectrum.flags)
+        self.assertFluxTableEqual(assertPickleRoundTrip(self, spectrum.fluxTable), spectrum.fluxTable)
+        assertPickleRoundTrip(self, spectrum.notes)
 
     def testLsf(self):
         """Claude: the LSF is written and read with the spectra, identified by target index"""

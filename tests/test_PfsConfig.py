@@ -13,6 +13,7 @@ from pfs.datamodel.pfsConfig import (
     PfsConfig, TargetType, FiberStatus, PfsDesign, GuideStars, InstrumentStatusFlag,
     InstrumentStatusDescription, TargetValidation, CobraCommand)
 from pfs.datamodel.utils import convertToIso8601Utc
+from pfs.datamodel.tests import assertPickleRoundTrip
 
 display = None
 
@@ -273,6 +274,17 @@ class PfsConfigTestCase(lsst.utils.tests.TestCase):
             raise  # Leave file for manual inspection
         else:
             os.unlink(filename)
+
+    def testPickle(self):
+        """Test pickling of PfsDesign and PfsConfig"""
+        design = self.makePfsDesign()
+        copy = assertPickleRoundTrip(self, design)
+        self.assertPfsDesign(design, copy)
+
+        config = self.makePfsConfig()
+        copy = assertPickleRoundTrip(self, config)
+        self.assertPfsDesign(config, copy)
+        self.assertPfsConfig(config, copy)
 
     def testTargetValidationMask(self):
         """Test targetValidationMask, including files written before it existed"""

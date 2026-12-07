@@ -6,6 +6,8 @@ import lsst.utils.tests
 
 from pfs.datamodel.notes import makeNotesClass
 from pfs.datamodel.pfsTable import PfsTable, Column
+from pfs.datamodel.drp import PfsSingleNotes, PfsObjectNotes
+from pfs.datamodel.tests import assertPickleRoundTrip
 
 
 schema = [
@@ -58,6 +60,20 @@ class NotesTestCase(unittest.TestCase):
         for col in schema:
             self.assertEqual(getattr(notes, col.name), col.default)
         self.checkIO(notes)
+
+    def testPickle(self):
+        """Test pickling"""
+        notes = MyNotes("foobar", 12345, 9.876, True)
+        copy = assertPickleRoundTrip(self, notes)
+        self.assertEqual(copy, notes)
+
+        # Classes defined in the datamodel package
+        for cls in (PfsSingleNotes, PfsObjectNotes):
+            with self.subTest(cls=cls.__name__):
+                self.assertEqual(cls.__module__, "pfs.datamodel.drp")
+                notes = cls()
+                copy = assertPickleRoundTrip(self, notes)
+                self.assertEqual(copy, notes)
 
 
 class NotesArrayTestCase(unittest.TestCase):
