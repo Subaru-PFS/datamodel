@@ -22,6 +22,8 @@ from typing import Dict, List, Optional, Tuple
 import numpy as np
 from astropy.io.fits import BinTableHDU, Column, HDUList, PrimaryHDU
 
+from .io import BinTableReader
+
 __all__ = ("PfsLsfSurface", "PfsArmLsfData", "PfsLsfInput", "PfsLsf", "lsfToDatamodel")
 
 LSF_VERSION = 1  # Version of the LSF HDUs' format
@@ -522,8 +524,8 @@ def _stringColumn(name: str, values: List[str]) -> Column:
 
 def _columns(hdu: BinTableHDU) -> Dict[str, list]:
     """All the columns of a FITS table, as lists (keeping variable-length arrays)"""
-    data = hdu.data
-    return {name: list(data[name]) for name in data.columns.names}
+    reader = BinTableReader(hdu)
+    return {name: reader.elements(name) for name in reader.names}
 
 
 def _orEmpty(array: Optional[np.ndarray]) -> np.ndarray:

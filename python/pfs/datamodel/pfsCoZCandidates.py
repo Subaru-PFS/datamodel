@@ -79,7 +79,7 @@ class PfsCoZCandidates(Mapping[Target, PfsZCandidates]):
         if isinstance(first, tuple):
             return self._byCatIdObjId[first]
 
-        if isinstance(first, int):
+        if isinstance(first, (int, np.integer)):
             if self._byObjId is None:
                 raise KeyError("objId lookup not available when all objIds are not unique")
             return self._byObjId[cast(int, first)]
@@ -104,7 +104,7 @@ class PfsCoZCandidates(Mapping[Target, PfsZCandidates]):
         """
         if isinstance(target, tuple):
             return target in self._byCatIdObjId
-        if isinstance(target, int):
+        if isinstance(target, (int, np.integer)):
             if self._byObjId is None:
                 raise KeyError("objId lookup not available when objIds are not unique")
             return cast(int, target) in self._byObjId

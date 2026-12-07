@@ -15,6 +15,7 @@ from .identity import *
 from .drp import *
 from .fluxTable import *
 from .utils import *
+from .io import *
 from .pfsFiberProfiles import *
 from .pfsDetectorMap import *
 from .guideStars import *

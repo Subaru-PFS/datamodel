@@ -309,6 +309,10 @@ class PfsTargetSpectraTestCase(lsst.utils.tests.TestCase):
             self.assertTargetEqual(target, spectra[target.objId].target)
             self.assertPfsFiberArrayEqual(spectrum, spectra[target.objId])
 
+            # Lookup by numpy integer objId
+            self.assertIn(np.int64(target.objId), spectra)
+            self.assertTargetEqual(target, spectra[np.int64(target.objId)].target)
+
             # Lookup by catId, objId
             self.assertTargetEqual(target, spectra[target.catId, target.objId].target)
             self.assertPfsFiberArrayEqual(spectrum, spectra[target.catId, target.objId])
@@ -404,6 +408,45 @@ class PfsTargetSpectraTestCase(lsst.utils.tests.TestCase):
             spectra.writeFits(filename)
             copy = PfsCoadd.readFits(filename)
             self.assertPfsTargetSpectraEqual(copy, spectra)
+
+    def testReadSubset(self):
+        """Test reading a subset of the spectra"""
+        for length in (None, itertools.cycle([999, 1000, 1001])):  # Image and table layouts
+            spectra = self.makePfsTargetSpectra(list(range(20)), catId=[1, 2] * 10, length=length)
+            spectra.lsf = makeLsf(np.arange(len(spectra)), 1000)
+            with lsst.utils.tests.getTempFilePath(".fits") as filename:
+                spectra.writeFits(filename)
+
+                # Single objId
+                copy = PfsCoadd.readFits(filename, 7)
+                self.assertEqual(len(copy), 1)
+                self.assertPfsFiberArrayEqual(copy[7], spectra[7])
+                self.assertIsNone(copy.lsf)
+                self.assertEqual(copy.metadata, PfsCoadd.readFits(filename).metadata)
+
+                # Multiple objId: returned in file order
+                copy = PfsCoadd.readFits(filename, [13, 2, np.int64(5)])
+                self.assertEqual([target.objId for target in copy], [2, 5, 13])
+                for objId in (2, 5, 13):
+                    self.assertPfsFiberArrayEqual(copy[objId], spectra[objId])
+
+                # catId
+                copy = PfsCoadd.readFits(filename, catId=2)
+                self.assertEqual([target.objId for target in copy], list(range(1, 20, 2)))
+                copy = PfsCoadd.readFits(filename, [4, 2], catId=1)
+                self.assertEqual([target.objId for target in copy], [2, 4])
+                with self.assertRaises(KeyError):
+                    PfsCoadd.readFits(filename, [3, 4], catId=1)  # objId=3 has catId=2
+
+                # Full read without the LSF
+                copy = PfsCoadd.readFits(filename, readLsf=False)
+                self.assertIsNone(copy.lsf)
+                self.assertPfsTargetSpectraEqual(copy, spectra)
+
+                with self.assertRaises(KeyError):
+                    PfsCoadd.readFits(filename, [3, 12345])
+                with self.assertRaises(ValueError):
+                    PfsCoadd.readFits(filename, 3, readLsf=True)
 
 
 def makeLsf(fiberId, length, combined=True):
