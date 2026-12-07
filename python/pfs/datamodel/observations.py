@@ -70,6 +70,20 @@ class Observations(types.SimpleNamespace):
         """Number of observations"""
         return self.num
 
+    def __reduce__(self):
+        """How to pickle"""
+        return type(self), (
+            self.visit,
+            self.arm,
+            self.spectrograph,
+            self.pfsDesignId,
+            self.fiberId,
+            self.pfiNominal,
+            self.pfiCenter,
+            self.obsTime,
+            self.expTime,
+        )
+
     def validate(self):
         """Validate that all arrays are of the expected shape"""
         assert len(self.visit) == self.num

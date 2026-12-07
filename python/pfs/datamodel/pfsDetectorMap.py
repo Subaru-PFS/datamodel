@@ -543,6 +543,11 @@ class GlobalDetectorModelScaling(SimpleNamespace):
         super().__init__(fiberPitch=fiberPitch, dispersion=dispersion, wavelengthCenter=wavelengthCenter,
                          minFiberId=minFiberId, maxFiberId=maxFiberId, height=height, buffer=buffer)
 
+    def __reduce__(self):
+        """How to pickle"""
+        return type(self), (self.fiberPitch, self.dispersion, self.wavelengthCenter, self.minFiberId,
+                            self.maxFiberId, self.height, self.buffer)
+
     @classmethod
     def fromFitsHeader(cls, header):
         """Construct from FITS header

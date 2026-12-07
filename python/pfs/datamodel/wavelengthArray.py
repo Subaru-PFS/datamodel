@@ -42,6 +42,14 @@ class WavelengthArray(np.ndarray):
         self.minWavelength = getattr(obj, "minWavelength", None)
         self.maxWavelength = getattr(obj, "maxWavelength", None)
 
+    def __reduce__(self):
+        """How to pickle
+
+        The default `numpy.ndarray` pickling would lose the construction
+        parameters.
+        """
+        return type(self), (self.minWavelength, self.maxWavelength, len(self), self.dtype)
+
     def __repr__(self):
         """String representation"""
         return (f"{type(self).__name__}({self.minWavelength}, {self.maxWavelength}, "
