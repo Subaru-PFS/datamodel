@@ -657,7 +657,7 @@ class DifferentialDetectorMap(PfsDetectorMap):
 
     def __len__(self):
         """Number of fibers"""
-        return len(self.fiberId)
+        return len(self.base)
 
     @classmethod
     def _readImpl(cls, fits, identity):
@@ -787,7 +787,7 @@ class DistortedDetectorMap(PfsDetectorMap):
 
     def __len__(self):
         """Number of fibers"""
-        return len(self.fiberId)
+        return len(self.base)
 
     @classmethod
     def _readImpl(cls, fits, identity):
@@ -914,7 +914,7 @@ class DoubleDetectorMap(PfsDetectorMap):
 
     def __len__(self):
         """Number of fibers"""
-        return len(self.fiberId)
+        return len(self.base)
 
     @classmethod
     def _readImpl(cls, fits, identity):
@@ -1031,7 +1031,7 @@ class PolynomialDetectorMap(PfsDetectorMap):
 
     def __len__(self):
         """Number of fibers"""
-        return len(self.fiberId)
+        return len(self.base)
 
     @classmethod
     def _readImpl(cls, fits, identity):
