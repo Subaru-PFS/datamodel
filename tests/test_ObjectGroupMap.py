@@ -6,6 +6,7 @@ import numpy as np
 import lsst.utils.tests
 
 from pfs.datamodel.objectGroupMap import ObjectGroupMap
+from pfs.datamodel.tests import assertPickleRoundTrip
 
 
 class ObjectGroupMapTestCase(lsst.utils.tests.TestCase):
@@ -93,6 +94,15 @@ class ObjectGroupMapTestCase(lsst.utils.tests.TestCase):
             ogm.writeFits(filename)
             new = ObjectGroupMap.readFits(filename)
         self.assertObjectGroupMapEqual(ogm, new)
+
+    def testPickle(self):
+        """Test pickling of ObjectGroupMap"""
+        num = 100
+        numGroups = 3
+        ogm = self.makeObjectGroupMap(num, numGroups)
+        copy = assertPickleRoundTrip(self, ogm)
+        self.assertObjectGroupMapEqual(ogm, copy)
+        self.assertObjectGroupMap(copy, num)
 
     def testLarge(self):
         """Test large ObjectGroupMap"""

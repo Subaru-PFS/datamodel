@@ -8,6 +8,7 @@ import lsst.utils.tests
 
 from pfs.datamodel.identity import CalibIdentity
 from pfs.datamodel.pfsFiberNorms import PfsFiberNorms
+from pfs.datamodel.tests import assertPickleRoundTrip
 
 
 class PfsFiberNormsTestCase(lsst.utils.tests.TestCase):
@@ -75,6 +76,11 @@ class PfsFiberNormsTestCase(lsst.utils.tests.TestCase):
                 self.assertEqual(fiberNorms.model.header[kk], vv)
             for kk, vv in self.metadata.items():
                 self.assertEqual(fiberNorms.metadata[kk], vv)
+
+    def testPickle(self):
+        """Test pickling of PfsFiberNorms"""
+        copy = assertPickleRoundTrip(self, self.fiberNorms)
+        self.assertEqual(copy.hash, self.fiberNorms.hash)
 
     def testSelect(self):
         """Test select"""

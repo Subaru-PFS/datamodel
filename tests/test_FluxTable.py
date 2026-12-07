@@ -9,6 +9,7 @@ import numpy as np  # noqa: E402
 import lsst.utils.tests  # noqa: E402
 
 from pfs.datamodel import FluxTable, MaskHelper  # noqa: E402
+from pfs.datamodel.tests import assertPickleRoundTrip  # noqa: E402
 
 display = None
 
@@ -54,6 +55,11 @@ class FluxTableTestCase(lsst.utils.tests.TestCase):
         self.fluxTable.toFits(fits)
         ft = FluxTable.fromFits(fits)
         self.assertFluxTable(ft)
+
+    def testPickle(self):
+        """Test pickling"""
+        copy = assertPickleRoundTrip(self, self.fluxTable)
+        self.assertFluxTable(copy)
 
 
 class TestMemory(lsst.utils.tests.MemoryTestCase):

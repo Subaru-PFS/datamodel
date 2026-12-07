@@ -543,6 +543,11 @@ class GlobalDetectorModelScaling(SimpleNamespace):
         super().__init__(fiberPitch=fiberPitch, dispersion=dispersion, wavelengthCenter=wavelengthCenter,
                          minFiberId=minFiberId, maxFiberId=maxFiberId, height=height, buffer=buffer)
 
+    def __reduce__(self):
+        """How to pickle"""
+        return type(self), (self.fiberPitch, self.dispersion, self.wavelengthCenter, self.minFiberId,
+                            self.maxFiberId, self.height, self.buffer)
+
     @classmethod
     def fromFitsHeader(cls, header):
         """Construct from FITS header
@@ -652,7 +657,7 @@ class DifferentialDetectorMap(PfsDetectorMap):
 
     def __len__(self):
         """Number of fibers"""
-        return len(self.fiberId)
+        return len(self.base)
 
     @classmethod
     def _readImpl(cls, fits, identity):
@@ -782,7 +787,7 @@ class DistortedDetectorMap(PfsDetectorMap):
 
     def __len__(self):
         """Number of fibers"""
-        return len(self.fiberId)
+        return len(self.base)
 
     @classmethod
     def _readImpl(cls, fits, identity):
@@ -909,7 +914,7 @@ class DoubleDetectorMap(PfsDetectorMap):
 
     def __len__(self):
         """Number of fibers"""
-        return len(self.fiberId)
+        return len(self.base)
 
     @classmethod
     def _readImpl(cls, fits, identity):
@@ -1026,7 +1031,7 @@ class PolynomialDetectorMap(PfsDetectorMap):
 
     def __len__(self):
         """Number of fibers"""
-        return len(self.fiberId)
+        return len(self.base)
 
     @classmethod
     def _readImpl(cls, fits, identity):

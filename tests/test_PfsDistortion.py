@@ -15,6 +15,7 @@ from pfs.datamodel.pfsDetectorMap import (
     PolynomialDistortion,
     RotScaleDistortion,
 )
+from pfs.datamodel.tests import assertPickleRoundTrip
 
 
 class PfsDistortionTestCase(unittest.TestCase):
@@ -64,6 +65,13 @@ class PfsDistortionTestCase(unittest.TestCase):
 
                 # Reading with the subclass gives the same result
                 copy = type(distortion).readFits(io.BytesIO(data))
+                self.assertDistortionsEqual(distortion, copy)
+
+    def testPickle(self):
+        """Test pickling"""
+        for distortion in self.makeDistortions():
+            with self.subTest(distortion=distortion.getName()):
+                copy = assertPickleRoundTrip(self, distortion)
                 self.assertDistortionsEqual(distortion, copy)
 
     def testFile(self):

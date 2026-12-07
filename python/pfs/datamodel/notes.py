@@ -1,5 +1,6 @@
+import sys
 from dataclasses import make_dataclass, field
-from typing import Dict, Iterable, Type, TYPE_CHECKING
+from typing import Dict, Iterable, Optional, Type, TYPE_CHECKING
 
 import numpy as np
 from astropy.io.fits import HDUList
@@ -81,12 +82,18 @@ class Notes:
 
 
 def makeNotesClass(
-    name: str, schema: Iterable[Column], fitsExtName: str = "NOTES"
+    name: str,
+    schema: Iterable[Column],
+    fitsExtName: str = "NOTES",
+    module: Optional[str] = None,
 ) -> Type[Notes]:
     """Build a Notes class
 
     The class will be a `dataclass` with members according to the provided
     ``schema``, and inherit from `Notes` (to provide I/O).
+
+    In order for instances of the class to be pickleable, the class must be
+    bound to the provided ``name`` at the top level of the ``module``.
 
     Parameters
     ----------
@@ -96,16 +103,26 @@ def makeNotesClass(
         Schema for the class.
     fitsExtName : `str`, optional
         Name of the FITS extension.
+    module : `str`, optional
+        Name of the module in which the class is defined. If not provided, we
+        use the module of the caller.
 
     Returns
     -------
     cls : `type`
         Built class.
     """
+    if module is None:
+        module = sys._getframe(1).f_globals.get("__name__", __name__)
     tableNamespace = dict(
-        schema=schema, fitsExtName=fitsExtName
+        schema=schema,
+        fitsExtName=fitsExtName,
+        __module__=module,
+        __qualname__=f"{name}._TableClass",
     )  # class variables for PfsTable
     TableClass = type(name, (PfsTable,), tableNamespace)
     fieldList = [(col.name, col.dtype, field(default=col.default)) for col in schema]
     namespace = dict(schema=schema, _TableClass=TableClass)
-    return make_dataclass(name, fieldList, bases=(Notes,), namespace=namespace)
+    cls = make_dataclass(name, fieldList, bases=(Notes,), namespace=namespace)
+    cls.__module__ = module  # The "module" argument to make_dataclass requires python 3.12
+    return cls

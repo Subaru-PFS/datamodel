@@ -9,6 +9,7 @@ import lsst.utils.tests
 import numpy as np
 from pfs.datamodel import Identity, MaskHelper
 from pfs.datamodel.drp import PfsMerged
+from pfs.datamodel.tests import assertPickleRoundTrip
 
 display = None
 
@@ -84,6 +85,17 @@ class PfsFiberArraySetTestCase(lsst.utils.tests.TestCase):
             # Check that the DAMD_VER is present
             with astropy.io.fits.open(filename) as hdus:
                 self.assertIn("DAMD_VER", hdus[0].header)
+
+    def testPickle(self):
+        """Test pickling, with and without an LSF"""
+        spectra = self.makePfsMerged()
+        copy = assertPickleRoundTrip(self, spectra)
+        self.assertPfsMergedEqual(copy, spectra)
+
+        spectra.lsf = makeLsf(spectra.fiberId, spectra.length)
+        copy = assertPickleRoundTrip(self, spectra)
+        self.assertPfsMergedEqual(copy, spectra)
+        self.assertIsNotNone(copy.lsf)
 
     def testSameWavelength(self):
         """Test I/O when the wavelengths are the same"""

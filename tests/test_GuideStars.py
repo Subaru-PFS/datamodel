@@ -6,6 +6,7 @@ from astropy.io.fits import HDUList
 import lsst.utils.tests
 
 from pfs.datamodel import GuideStars
+from pfs.datamodel.tests import assertPickleRoundTrip
 
 
 class GuideStarsTestCase(lsst.utils.tests.TestCase):
@@ -166,6 +167,11 @@ class GuideStarsTestCase(lsst.utils.tests.TestCase):
         self.guideStars.toFits(fits)
         gs = GuideStars.fromFits(fits)
         self.assertGuideStars(gs)
+
+    def testPickle(self):
+        """Test pickling"""
+        copy = assertPickleRoundTrip(self, self.guideStars)
+        self.assertGuideStars(copy)
 
 
 def setup_module(module):

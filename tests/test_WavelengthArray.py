@@ -7,6 +7,7 @@ import astropy.wcs
 import lsst.utils.tests
 
 from pfs.datamodel.wavelengthArray import WavelengthArray
+from pfs.datamodel.tests import assertPickleRoundTrip
 
 display = None
 
@@ -47,6 +48,16 @@ class WavelengthArrayTestCase(lsst.utils.tests.TestCase):
         self.assertEqual(len(copy), size)
         self.assertFloatsAlmostEqual(copy, wlArray, atol=2.0e-12)
         self.assertEqual(type(copy), type(wlArray))
+
+    def testPickle(self):
+        """Test that pickling preserves the construction parameters"""
+        size = 50
+        wlArray = WavelengthArray(600, 900, size)
+        copy = assertPickleRoundTrip(self, wlArray)
+        self.assertEqual(copy.minWavelength, wlArray.minWavelength)
+        self.assertEqual(copy.maxWavelength, wlArray.maxWavelength)
+        self.assertFalse(copy.flags.writeable)
+        self.assertEqual(copy.toFitsHeader(), wlArray.toFitsHeader())
 
     def testWcs(self):
         """Test that the WavelengthArray WCS header is correct"""

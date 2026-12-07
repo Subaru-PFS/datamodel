@@ -14,6 +14,7 @@ from pfs.datamodel.pfsConfig import PfsConfig, TargetType, FiberStatus
 from pfs.datamodel.pfsFluxReference import PfsFluxReference
 from pfs.datamodel.pfsSimpleSpectrum import PfsSimpleSpectrum
 from pfs.datamodel.wavelengthArray import WavelengthArray
+from pfs.datamodel.tests import assertPickleRoundTrip
 
 flt_epsilon = np.nextafter(np.float32(1), np.float32(np.inf)) - 1
 
@@ -85,6 +86,11 @@ class PfsFluxReferenceTestCase(lsst.utils.tests.TestCase):
         # We check that the original (key, value) are preserved.
         for key, value in self.metadata.items():
             self.assertEqual(instance.metadata[key], value)
+
+    def testPickle(self):
+        """Test pickling"""
+        copy = assertPickleRoundTrip(self, self.instance)
+        self.assertEqual(len(copy), self.numSpectra)
 
     def testExtractFiber(self):
         pfsConfig = PfsConfig(
