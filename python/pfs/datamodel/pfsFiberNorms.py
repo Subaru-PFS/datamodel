@@ -15,8 +15,38 @@ __all__ = ("PfsFiberNorms",)
 class PfsFiberNorms:
     """Fiber normalisations
 
-    Coefficients of the flux correction for each fiber, used to normalise the
-    science spectra in order to remove instrumental features.
+    The measured response of each fiber to the quartz lamp, at each pixel
+    along the fiber. The quartz illuminates all the fibers at once, so
+    dividing the spectra from other exposures by this response removes the
+    differences in throughput between fibers.
+
+    The class holds one value for each pixel of each fiber (``values``), and
+    a table with a single average per fiber (``model``) that is not applied.
+
+    The ``norm`` of a ``pfsArm`` is set in two steps. Extraction sets it to
+    the sum of the fiber profile in each row. Reduction then multiplies it by
+    the ``values`` of the ``fiberNorms_calib``, unless that step is turned
+    off. The ``values`` here are ``pfsArm.flux/pfsArm.norm`` of a quartz, and
+    the two products that use this class differ in which ``norm`` that is:
+
+    - ``fiberNorms_calib``: the reference quartz, combined from several
+      exposures reduced with the second step turned off, so ``norm`` is the
+      profile sum alone and ``values`` are the quartz spectra themselves.
+      This is the product that reduction multiplies into ``pfsArm.norm``, so
+      that ``pfsArm.flux/pfsArm.norm`` is corrected for the relative fiber
+      throughputs.
+    - ``fiberNorms``: a single quartz exposure reduced with both steps, so
+      ``norm`` already includes the reference quartz and ``values`` are that
+      exposure relative to the reference (unity if nothing has changed). It
+      is for tracking the stability of the system and is not applied to any
+      data.
+
+    The two have the same format, and the file does not record which of them
+    it holds: they are told apart only by their dataset type.
+
+    How these are measured, which corrections go into each and how they are
+    applied is described in "Relative Fiber Throughputs" in the ``drp_doc``
+    package (``algorithms/relativeFiberThroughputs.rst``).
 
     Parameters
     ----------
@@ -27,13 +57,16 @@ class PfsFiberNorms:
     wavelength : `numpy.ndarray` of `float`
         Wavelength for each pixel of each fiber.
     values : `numpy.ndarray` of `float`
-        Norm value for each pixel of each fiber.
+        ``pfsArm.flux/pfsArm.norm`` of the quartz for each pixel of each
+        fiber.
     fiberProfilesHash : `dict` mapping `int` to `int`
-        Hash of the fiberProfiles used to generate the coefficients, indexed
+        Hash of the fiberProfiles used to generate the values, indexed
         by spectrograph number.
     model : `astropy.io.fits.BinTableHDU`
-        Table of model parameters. Since we already have the values, this is
-        unused except for provenance and QA. The format is not specified here.
+        Table of model parameters (e.g. a single representative value per
+        fiber; see ``MODELTYP``). Not applied to the data (``values`` is what
+        is used); kept for provenance and QA only. The format is not
+        specified here.
     metadata : `dict` (`str`: POD), optional
         Keyword-value pairs for the header.
     """
