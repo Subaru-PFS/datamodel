@@ -11,7 +11,8 @@ where h is a nuisance level (per night), and the deviation s is zero at the cobr
 So 1 + s is the throughput at (theta, phi) relative to the smooth surface at home, and 1 + delta the
 throughput of a cobraHome exposure relative to that surface.  The fiberNorms are measured at home, so a
 spectrum taken with the cobra anywhere else is corrected by (1 + alpha s)/(1 + delta), where alpha (per arm)
-is the share of s that the sky sees.  A cobraHome exposure needs no correction.
+is the share of s that the sky sees.  A cobraHome exposure needs no correction.  delta is measured per run, so
+it is a calibration of its own (`PfsThetaPhiHome`);  this model holds s and alpha only.
 
 The basis functions b_k are products of cos, sin or 1 of integer multiples of theta and phi (and optionally a
 ramp in theta);  the BASIS table in the file defines them, so the model can be evaluated from datamodel.txt
@@ -140,12 +141,6 @@ class PfsThetaPhiModel:
         Robust rms of each fiber's fit residuals (a fraction).
     modelError : `numpy.ndarray` of `float`, shape ``(numFibers,)``
         Error in each fiber's s (a fraction);  0 if not measured.
-    runs : `list` of `str`
-        Labels of the runs with a measured delta, in order of their start.
-    runStart : `list` of `str`
-        Date (ISO-8601) of the first night of each run.
-    homeOffsets : `numpy.ndarray` of `float`, shape ``(numFibers, numRuns)``
-        delta for each fiber and run (NaN if not measured).
     alpha : `dict` mapping `str` to `float`
         The sky's share of s, indexed by arm.
     alphaSample : `dict` mapping `str` to `str`
@@ -171,9 +166,6 @@ class PfsThetaPhiModel:
         thetaCoverage: np.ndarray,
         rms: np.ndarray,
         modelError: np.ndarray,
-        runs: Sequence[str],
-        runStart: Sequence[str],
-        homeOffsets: np.ndarray,
         alpha: Dict[str, float],
         alphaSample: Dict[str, str],
         metadata: Optional[Dict[str, Any]] = None,
@@ -192,9 +184,6 @@ class PfsThetaPhiModel:
         self.thetaCoverage = np.asarray(thetaCoverage, dtype=float)
         self.rms = np.asarray(rms, dtype=float)
         self.modelError = np.asarray(modelError, dtype=float)
-        self.runs = [str(rr) for rr in runs]
-        self.runStart = [str(ss) for ss in runStart]
-        self.homeOffsets = np.asarray(homeOffsets, dtype=float).reshape(len(self.fiberId), len(self.runs))
         self.alpha = {str(aa): float(vv) for aa, vv in alpha.items()}
         self.alphaSample = {str(aa): str(ss) for aa, ss in alphaSample.items()}
         self.metadata = dict(metadata) if metadata else {}
@@ -208,8 +197,6 @@ class PfsThetaPhiModel:
         for name in ("homeTheta", "homePhi", "flags", "numPoints", "phiMin", "phiMax", "thetaCoverage", "rms",
                      "modelError"):
             assert getattr(self, name).shape == (num,), name
-        assert len(self.runStart) == len(self.runs)
-        assert self.homeOffsets.shape == (num, len(self.runs))
         assert set(self.alphaSample) <= set(self.alpha)
 
     def __len__(self) -> int:
@@ -271,51 +258,14 @@ class PfsThetaPhiModel:
         safe = np.clip(index, 0, None)
         return (np.where(known, self.homeTheta[safe], np.nan), np.where(known, self.homePhi[safe], np.nan))
 
-    def getRun(self, date: str) -> Optional[str]:
-        """Return the run whose delta applies on a date:  the latest to start on or before it
-
-        Parameters
-        ----------
-        date : `str`
-            Date (ISO-8601) of the observation.
-
-        Returns
-        -------
-        run : `str` or `None`
-            The run's label;  `None` if no run started by then.
-        """
-        started = [(start, run) for start, run in zip(self.runStart, self.runs) if start[:10] <= date[:10]]
-        return max(started)[1] if started else None
-
-    def getHomeOffset(self, fiberId: np.ndarray, run: str) -> np.ndarray:
-        """Return delta for a run:  a cobraHome exposure's throughput relative to the surface at home, minus 1
-
-        Parameters
-        ----------
-        fiberId : array_like of `int`
-            Fiber identifiers.
-        run : `str`
-            Label of the run (see `getRun`).
-
-        Returns
-        -------
-        delta : `numpy.ndarray` of `float`
-            NaN if not measured, or for unknown fibers.
-        """
-        index = self._indices(fiberId)
-        if run not in self.runs:
-            return np.full(index.shape, np.nan)
-        kk = self.runs.index(run)
-        return np.where(index >= 0, self.homeOffsets[np.clip(index, 0, None), kk], np.nan)
-
     def getCorrection(
         self,
         fiberId: np.ndarray,
         theta: np.ndarray,
         phi: np.ndarray,
         arm: str,
-        date: str,
         isCobraHome: np.ndarray,
+        home,
     ) -> np.ndarray:
         """Return the factor by which to multiply the norm of a spectrum (``corrThetaPhi``)
 
@@ -330,25 +280,25 @@ class PfsThetaPhiModel:
             Cobra angles (degrees), as in the pfsConfig;  broadcast with ``fiberId``.
         arm : `str`
             Arm of the spectra (selects alpha).
-        date : `str`
-            Date (ISO-8601) of the observation (selects delta;  see `getRun`).
         isCobraHome : array_like of `bool`
             Is each fiber's cobra in the cobraHome state?  Decided by the caller from the pfsConfig's
             ``cobraCommand`` (not from the angles, which mislabel the cobraHome state).
+        home : `pfs.datamodel.PfsThetaPhiHome`
+            delta for the run of the observation;  must have been measured against this model.
 
         Returns
         -------
         factor : `numpy.ndarray` of `float`
             The correction factor;  NaN where there's no usable model (see `isGood`) or no delta.
         """
+        home.checkSmoothModel(self)
         if arm not in self.alpha:
             raise KeyError(f"No alpha for arm {arm}: {sorted(self.alpha)}")
         fiberId, theta, phi, isCobraHome = np.broadcast_arrays(
             np.asarray(fiberId), np.asarray(theta, dtype=float), np.asarray(phi, dtype=float),
             np.asarray(isCobraHome, dtype=bool)
         )
-        run = self.getRun(date)
-        delta = self.getHomeOffset(fiberId, run) if run is not None else np.full(theta.shape, np.nan)
+        delta = home.getHomeOffset(fiberId)
         factor = (1 + self.alpha[arm]*self.evaluate(fiberId, theta, phi))/(1 + delta)
         factor = np.where(self.isGood(fiberId), factor, np.nan)
         return np.where(isCobraHome, 1.0, factor)
@@ -387,7 +337,7 @@ class PfsThetaPhiModel:
             Keyword arguments for constructing PfsThetaPhiModel.
         """
         version = fits[0].header["DAMD_VER"]
-        if version != 1:
+        if version != 2:     # version 1 held delta (RUNS, HOMEOFFSETS);  it's now PfsThetaPhiHome
             raise RuntimeError(f"Cannot read PfsThetaPhiModel with DAMD_VER={version}")
         metadata = astropyHeaderToDict(fits[0].header)
         modelId = fits[0].header["MODEL_ID"]
@@ -407,7 +357,6 @@ class PfsThetaPhiModel:
                                    f"PURE_HARMONICS={metadata['PURE_HARMONICS']}")
 
         fibers = fits["FIBERS"].data
-        runs = fits["RUNS"].data
         alpha = fits["ALPHA"].data
         return dict(
             fiberId=fibers["FIBERID"].astype(int),
@@ -422,9 +371,6 @@ class PfsThetaPhiModel:
             thetaCoverage=fibers["THETA_COVERAGE"].astype(float),
             rms=fibers["RMS"].astype(float),
             modelError=fibers["MODEL_ERR"].astype(float),
-            runs=[str(rr).strip() for rr in runs["RUN"]],
-            runStart=[str(ss).strip() for ss in runs["START"]],
-            homeOffsets=fits["HOMEOFFSETS"].data.astype(float),
             alpha={str(aa).strip(): float(vv) for aa, vv in zip(alpha["ARM"], alpha["ALPHA"])},
             alphaSample={str(aa).strip(): str(ss).strip() for aa, ss in zip(alpha["ARM"], alpha["SAMPLE"])},
             metadata=metadata,
@@ -466,7 +412,7 @@ class PfsThetaPhiModel:
         from astropy.io.fits import BinTableHDU, Column, Header, ImageHDU, PrimaryHDU
 
         header = astropyHeaderFromDict(self.metadata)
-        header["DAMD_VER"] = (1, "PfsThetaPhiModel datamodel version")
+        header["DAMD_VER"] = (2, "PfsThetaPhiModel datamodel version")
         header["MODEL_ID"] = (self.modelId, "Unique identifier of this thetaPhiModel")
         header["MODEL"] = ("doubleFourier", "s = sum_k c_k [b_k(theta, phi) - b_k(home)]")
         header["HIERARCH ANGLE_UNIT"] = ("deg", "Units of theta and phi")
@@ -498,13 +444,6 @@ class PfsThetaPhiModel:
             Column(name="RMS", format="D", array=self.rms),
             Column(name="MODEL_ERR", format="D", array=self.modelError),
         ], name="FIBERS", header=inherit))
-
-        width = max([len(rr) for rr in self.runs] + [1])
-        fits.append(BinTableHDU.from_columns([
-            Column(name="RUN", format=f"{width}A", array=np.array(self.runs, dtype=str)),
-            Column(name="START", format="10A", array=np.array([ss[:10] for ss in self.runStart], dtype=str)),
-        ], name="RUNS", header=inherit))
-        fits.append(ImageHDU(self.homeOffsets.astype(np.float64), name="HOMEOFFSETS", header=inherit))
 
         arms = sorted(self.alpha)
         width = max([len(self.alphaSample.get(aa, "")) for aa in arms] + [1])

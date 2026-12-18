@@ -8,6 +8,7 @@ import lsst.utils.tests
 from pfs.datamodel.pfsThetaPhiModel import (
     PfsThetaPhiModel, ThetaPhiModelFlag, evaluateThetaPhiBasis, makeThetaPhiBasis
 )
+from pfs.datamodel.pfsThetaPhiHome import PfsThetaPhiHome
 
 
 class PfsThetaPhiModelTestCase(lsst.utils.tests.TestCase):
@@ -24,9 +25,7 @@ class PfsThetaPhiModelTestCase(lsst.utils.tests.TestCase):
         self.flags = np.zeros(self.numFibers, dtype=int)
         self.flags[5] = ThetaPhiModelFlag.NO_MODEL
         self.flags[9] = ThetaPhiModelFlag.BROKEN_COBRA
-        self.runs = ["Run 28 (2026-05)", "Run 30 (2026-09)"]
-        self.runStart = ["2026-05-06", "2026-09-01"]
-        self.homeOffsets = self.rng.normal(0, 0.006, size=(self.numFibers, len(self.runs)))
+        self.delta = self.rng.normal(0, 0.006, size=self.numFibers)
         self.alpha = dict(b=0.95, r=0.93, m=0.91, n=0.85)
         self.alphaSample = dict(r="Runs 28-31, scanned positions", b="Runs 28-31, scanned positions")
         self.metadata = dict(ORDER=3, PURE_HARMONICS=2, THETA_RAMP=False, BAND_LO=707.0, BAND_HI=790.0,
@@ -38,12 +37,17 @@ class PfsThetaPhiModelTestCase(lsst.utils.tests.TestCase):
             homePhi=self.homePhi, flags=self.flags, numPoints=np.full(self.numFibers, 300),
             phiMin=np.zeros(self.numFibers), phiMax=np.full(self.numFibers, 180.0),
             thetaCoverage=np.ones(self.numFibers), rms=np.full(self.numFibers, 0.002),
-            modelError=np.zeros(self.numFibers), runs=self.runs, runStart=self.runStart,
-            homeOffsets=self.homeOffsets, alpha=self.alpha, alphaSample=self.alphaSample,
+            modelError=np.zeros(self.numFibers), alpha=self.alpha, alphaSample=self.alphaSample,
             metadata=self.metadata,
         )
         args.update(kwargs)
         return PfsThetaPhiModel(**args)
+
+    def makeHome(self, model, **kwargs):
+        args = dict(fiberId=self.fiberId, delta=self.delta, numExposures=np.full(self.numFibers, 6),
+                    run="Run 30 (2026-09)", smoothId=model.modelId, metadata=dict(CALIB_DATE="2026-11-20"))
+        args.update(kwargs)
+        return PfsThetaPhiHome(**args)
 
     def direct(self, index, theta, phi):
         """s from the formula in datamodel.txt, written out independently"""
@@ -98,7 +102,7 @@ class PfsThetaPhiModelTestCase(lsst.utils.tests.TestCase):
         coeffs[0, -1] = 0.004
         model = PfsThetaPhiModel(
             [5], basis, coeffs, [381.6], [0.0], [0], [100], [0.0], [180.0], [1.0], [0.002], [0.0],
-            [], [], np.zeros((1, 0)), dict(r=1.0), {}, dict(ORDER=1, PURE_HARMONICS=1, THETA_RAMP=True),
+            dict(r=1.0), {}, dict(ORDER=1, PURE_HARMONICS=1, THETA_RAMP=True),
         )
         got = model.evaluate(5, [381.6, 21.6, 200.0], 0.0)
         expected = 0.004*(np.array([381.6, 21.6, 200.0]) - 381.6)/360
@@ -107,15 +111,13 @@ class PfsThetaPhiModelTestCase(lsst.utils.tests.TestCase):
     def testCorrection(self):
         """The correction is (1 + alpha s)/(1 + delta), and 1 for cobraHome"""
         model = self.makeModel()
-        self.assertEqual(model.getRun("2026-05-01"), None)
-        self.assertEqual(model.getRun("2026-05-06"), "Run 28 (2026-05)")
-        self.assertEqual(model.getRun("2026-11-19"), "Run 30 (2026-09)")   # Run 31 uses Run 30's delta
+        home = self.makeHome(model)
         theta = self.rng.uniform(0, 400, self.numFibers)
         phi = self.rng.uniform(0, 180, self.numFibers)
         isHome = np.zeros(self.numFibers, dtype=bool)
         isHome[:4] = True
-        got = model.getCorrection(self.fiberId, theta, phi, "r", "2026-09-03", isHome)
-        expected = (1 + 0.93*model.evaluate(self.fiberId, theta, phi))/(1 + self.homeOffsets[:, 1])
+        got = model.getCorrection(self.fiberId, theta, phi, "r", isHome, home)
+        expected = (1 + 0.93*model.evaluate(self.fiberId, theta, phi))/(1 + self.delta)
         good = ~isHome & model.isGood(self.fiberId)
         self.assertFloatsAlmostEqual(got[good], expected[good], atol=1e-15, rtol=0)
         self.assertFloatsEqual(got[isHome], 1.0)
@@ -123,10 +125,29 @@ class PfsThetaPhiModelTestCase(lsst.utils.tests.TestCase):
         self.assertTrue(np.isfinite(got[9]))                               # BROKEN_COBRA is advisory
         self.assertFalse(model.isGood(self.fiberId[9], ThetaPhiModelFlag.BROKEN_COBRA))
         with self.assertRaises(KeyError):
-            model.getCorrection(self.fiberId, theta, phi, "x", "2026-09-03", isHome)
-        before = model.getCorrection(self.fiberId, theta, phi, "r", "2026-01-01", isHome)
-        self.assertTrue(np.all(np.isnan(before[~isHome])))                 # no delta before the first run
-        self.assertFloatsEqual(before[isHome], 1.0)
+            model.getCorrection(self.fiberId, theta, phi, "x", isHome, home)
+        unmeasured = self.makeHome(model, delta=np.where(np.arange(self.numFibers) == 7, np.nan, self.delta))
+        got = model.getCorrection(self.fiberId, theta, phi, "r", isHome, unmeasured)
+        self.assertTrue(np.isnan(got[7]))                                  # no delta
+        with self.assertRaises(RuntimeError):                              # delta against another model
+            model.getCorrection(self.fiberId, theta, phi, "r", isHome, self.makeHome(model, smoothId="other"))
+
+    def testHomeIO(self):
+        """PfsThetaPhiHome:  write and read back;  lookup by fiberId"""
+        model = self.makeModel()
+        home = self.makeHome(model)
+        with lsst.utils.tests.getTempFilePath(".fits") as filename:
+            home.writeFits(filename)
+            copy = PfsThetaPhiHome.readFits(filename)
+        for name in ("fiberId", "delta", "numExposures"):
+            np.testing.assert_array_equal(getattr(copy, name), getattr(home, name), err_msg=name)
+        self.assertEqual(copy.run, home.run)
+        self.assertEqual(copy.smoothId, model.modelId)
+        self.assertEqual(copy.metadata["CALIB_DATE"], "2026-11-20")
+        got = copy.getHomeOffset([self.fiberId[3], 12345])
+        self.assertEqual(got[0], self.delta[3])
+        self.assertTrue(np.isnan(got[1]))
+        copy.checkSmoothModel(model)
 
     def testIO(self):
         """Write and read back"""
@@ -135,11 +156,9 @@ class PfsThetaPhiModelTestCase(lsst.utils.tests.TestCase):
             model.writeFits(filename)
             copy = PfsThetaPhiModel.readFits(filename)
         for name in ("fiberId", "coeffs", "homeTheta", "homePhi", "flags", "numPoints", "phiMin", "phiMax",
-                     "thetaCoverage", "rms", "modelError", "homeOffsets"):
+                     "thetaCoverage", "rms", "modelError"):
             np.testing.assert_array_equal(getattr(copy, name), getattr(model, name), err_msg=name)
         self.assertEqual(copy.basis, model.basis)
-        self.assertEqual(copy.runs, model.runs)
-        self.assertEqual(copy.runStart, model.runStart)
         self.assertEqual(copy.alpha, model.alpha)
         self.assertEqual(copy.alphaSample["r"], self.alphaSample["r"])
         self.assertEqual(copy.metadata["CALIB_DATE"], "2026-11-20")
