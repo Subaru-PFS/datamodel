@@ -1177,8 +1177,9 @@ Fiber throughput across the patrol region:  the smooth model
 
 A fiber's throughput depends on where its cobra puts it.  The fiber normalizations are measured with the cobras
 at home (cobraHome:  both arms against their hard stops), so a spectrum taken with the cobra anywhere else needs
-a correction.  The smooth part of it is described for every fiber of the PFI by one file;  the per-fiber fine
-structure is a separate product.  Both are calibration inputs, applied by reduceExposure;  the factors applied
+a correction.  The smooth part of it is described for every fiber of the PFI by one file;  the throughput of a
+cobraHome exposure relative to that surface (delta, measured per run) and the per-fiber fine structure are
+separate products.  All three are calibration inputs, applied by reduceExposure;  the factors applied
 are recorded in the pfsArm's NOTES (in pfiCorrection, the total applied).
 
     "pfsThetaPhiModel-%s.fits" % (calibDate,)
@@ -1192,14 +1193,14 @@ where h is a level (per night), and
     s(theta, phi) = sum_k c_k [b_k(theta, phi) - b_k(thetaHome, phiHome)]
 
 is zero at home.  So 1 + s is the throughput at (theta, phi) relative to the smooth surface at home, and
-1 + delta the throughput of a cobraHome exposure relative to that surface (delta is measured per run).  A
+1 + delta the throughput of a cobraHome exposure relative to that surface (delta is in pfsThetaPhiHome).  A
 spectrum normalized by the fiber normalizations is corrected by multiplying its NORM by
 
     (1 + alpha s(theta, phi))/(1 + delta)      for a cobra anywhere but cobraHome
     1                                          for a cobraHome exposure
 
 where alpha, measured per arm, is the share of s that the sky sees (s and delta are measured with quartz).
-delta is that of the latest run to start on or before the observation (RUNS table).  A cobraHome exposure is one
+delta comes from the pfsThetaPhiHome file valid for the observation.  A cobraHome exposure is one
 with both arms driven to their stops:  the pfsConfig's cobraCommand HOME_BOTH (DAMD-200);  for older pfsConfigs,
 HOME with theta at its home angle and phi at 0.  The angles alone are not enough:  in the cobraHome state the fiber
 sits 60-70 microns off where those angles would put it.
@@ -1223,9 +1224,7 @@ HDU #0 PDU          Header:  DAMD_VER, MODEL_ID (a unique identifier, recorded b
 HDU #1 COEFFS       Coefficients c_k                      [64-bit FLOAT]  NFIBER*NCOEFF
 HDU #2 BASIS        The basis, in COEFFS order            [BINARY TABLE]  NCOEFF
 HDU #3 FIBERS       Per-fiber home angles and quality     [BINARY TABLE]  NFIBER
-HDU #4 RUNS         The runs with a measured delta        [BINARY TABLE]  NRUN
-HDU #5 HOMEOFFSETS  delta for each fiber and run          [64-bit FLOAT]  NFIBER*NRUN
-HDU #6 ALPHA        alpha for each arm                    [BINARY TABLE]  NARM
+HDU #4 ALPHA        alpha for each arm                    [BINARY TABLE]  NARM
 
 The BASIS table has columns THETA_HARMONIC (32-bit int, m_k), THETA_FUNC (string), PHI_HARMONIC (32-bit int,
 n_k) and PHI_FUNC (string).
@@ -1244,12 +1243,35 @@ The FLAGS bits are:
     EDGE = 0x10:  the cobra is shadowed at the edge of the PFI (advisory).
 A fiber with NO_MODEL or FIT_FAILED gets no correction.
 
-The RUNS table has columns RUN (string:  the label) and START (string:  ISO-8601 date of the run's first night).
 The ALPHA table has columns ARM (string), ALPHA (64-bit float) and SAMPLE (string:  what it was measured from).
-NaN in HOMEOFFSETS means that delta wasn't measured for that fiber and run.
 
 Known limitation:  at phi below about 20 degrees, quartz light shows a component varying with theta and scaling
 with delta that the sky doesn't, so s (measured with quartz) is off for the sky by up to about 0.1 delta there.
+
+
+-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-
+
+Fiber throughput across the patrol region:  the cobraHome offset
+
+In the cobraHome state (both arms against their hard stops) a fiber's throughput differs from the smooth model's
+value at its home angles by a factor 1 + delta (see pfsThetaPhiModel).  delta changes between runs (the theta
+stop is re-found when the cobras are re-homed), so it is a separate calibration product, one per run, valid from
+the run's first night until the next run's delta is certified.  It is measured with quartz against a particular
+smooth model, and may only be used with it.
+
+    "pfsThetaPhiHome-%s.fits" % (calibDate,)
+
+The file has two HDUs:
+
+HDU #0 PDU          Header:  DAMD_VER, RUN (the run's label), SMOOTH_ID (the MODEL_ID of the pfsThetaPhiModel
+                    delta was measured against), CALIB_DATE, provenance
+HDU #1 FIBERS       delta for each fiber                  [BINARY TABLE]  NFIBER
+
+The FIBERS table has columns FIBERID (32-bit int), DELTA (64-bit float:  a fraction;  NaN if not measured) and
+NUM_EXPOSURES (32-bit int:  the cobraHome exposures it was measured from).
+
+A pfsThetaPhiHome file must be used with the pfsThetaPhiModel it was measured against (SMOOTH_ID = MODEL_ID).
+A fiber not in the file, or with NaN delta, gets no correction (NaN) unless the exposure is cobraHome.
 
 
 -=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-
