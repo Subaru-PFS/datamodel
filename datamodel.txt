@@ -845,6 +845,25 @@ a table not header keywords for consistency with the pfsObject file).
 The reduction notes (NOTES) HDU is a FITS table HDU with one row for each fiber and a variety of columns.
 The values record operations performed and measurements made during reduction for that fiber.
 
+The NORM is the fiber normalisation (pfsFiberNorms) multiplied by a number of per-fiber correction
+factors ("terms").  Each term is recorded in a NOTES column, and the calibration it came from (if known)
+in a header keyword PFS.NORMCORR.<TERM>.  Which terms there are is set by the version of the model, in
+the header keyword PFS.NORMCORR.VERSION;  a file without it is version 0.  A missing value (NaN) means
+that the term wasn't applied to that fiber.
+
+  Version 0:
+    pfiCorrection        c: NORM *= 1 + c (PfiCorrectionTask, including any skyNorms_calib)
+    blackSpotCorrection  b: NORM *= b (black spot penumbra)
+  Version 1:
+    corrThetaPhi         t: NORM *= t (cobra position:  (1 + alpha s(theta, phi))/(1 + delta) away
+                            from home, where delta is the cobraHome value, and 1 at cobraHome)
+    corrFine             f: NORM *= f (each fiber's fine structure in theta, phi)
+    blackSpotCorrection  b: NORM *= b (black spot penumbra)
+    pfiCorrection        is the product of all the terms minus 1, i.e. the total correction
+
+The python class pfs.datamodel.NormCorrections (pfsArm.normCorrections) reads, applies and removes the
+terms;  the list of terms in each version is pfs.datamodel.NORM_CORRECTION_TERMS.
+
 It would be possible to denormalise additional information about the observation into this HDU.  I do not
 know if it should also contain things we've learned about the observation from the analysis that created
 this file;  I'd be inclined to put it in a separate temporary file, and then build a single file describing
@@ -862,6 +881,24 @@ line-spread function has an LSF_INPUT HDU (see "Line-spread functions").
 
 One exception is the WAVELENGTH array, which may be a single array (instead of NFIBER arrays),
 in which case that array applies to all of the spectra.
+
+The NOTES record the norm corrections of each arm separately, as the terms depend on the arm:  the
+columns pfiCorrection, blackSpotCorrection, corrThetaPhi and corrFine with the arm appended (e.g.
+corrThetaPhi_r), and the header keywords with the arm appended (e.g. PFS.NORMCORR.VERSION.R,
+PFS.NORMCORR.THETAPHI.R).  The un-suffixed columns are copied from the first arm.
+
+There is an additional HDU, ARMCOORD, recording which arms each pixel came from:
+
+HDU #10 ARMCOORD    Arm coordinate (slot*ARMSCALE)          [16-bit INT, compressed]  NROW*NFIBER
+
+The arms' slots are b=0, r or m=1, n=2 (header keyword ARMSLOTS);  each pixel's value is the mean slot of
+the arms that contributed to it, weighted as they were in the combination, times ARMSCALE (10000).  So
+13000 means 70% r (or m) and 30% n;  ARMBLANK (65535) means no data.  At most two arms, in adjacent
+slots, contribute to any pixel.
+
+The norm corrections are removed (pfs.datamodel.MergedNormCorrections, pfsMerged.normCorrections) by
+dividing the NORM by the arms' products of the terms, weighted by ARMCOORD.  That is exact where a
+single arm contributes, and correct to first order where the arms overlap.
 
 -=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-
 

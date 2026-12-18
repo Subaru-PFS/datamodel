@@ -12,6 +12,7 @@ from .pfsFiberArraySet import *
 from .target import *
 from .observations import *
 from .identity import *
+from .normCorrections import *
 from .drp import *
 from .fluxTable import *
 from .utils import *

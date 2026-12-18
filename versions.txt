@@ -84,6 +84,13 @@ This class is used for the pfsArm and pfsMerged products.
 * 4: Allow WAVELENGTH to be a single array if it applies to all spectra.
 * 5: Added the line-spread function (LSF_ARM, LSF_SURFACE, LSF_OFFSET, LSF_FIBER and LSF_INPUT
      HDUs), when known.
+* 6: NOTES columns for the norm corrections (see NormCorrections):  corrThetaPhi
+     and corrFine;  and, in pfsMerged, each arm's pfiCorrection,
+     blackSpotCorrection, corrThetaPhi and corrFine (e.g. corrThetaPhi_r).  The
+     model of the norm corrections has its own version, in the header keyword
+     PFS.NORMCORR.VERSION (absent means version 0).  pfsMerged gains an ARMCOORD
+     HDU, recording the weight of each arm in each pixel.  Earlier files read back
+     with the new columns NaN and no armCoord.
 
 
 PfsTargetSpectra

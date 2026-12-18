@@ -280,9 +280,38 @@ class PfsFiberArraySet:
                 data["notes"] = cls.NotesClass.readHdu(fd)
             if version >= 5:
                 data["lsf"] = PfsLsf.fromFits(fd)
+            data.update(cls._readExtraHdus(fd, version))
 
         data["flags"] = MaskHelper.fromFitsHeader(data["metadata"])
         return cls(**data)
+
+    @classmethod
+    def _readExtraHdus(cls, fits, version):
+        """Read any HDUs that a subclass adds
+
+        Parameters
+        ----------
+        fits : `astropy.io.fits.HDUList`
+            FITS file being read.
+        version : `int`
+            Datamodel version (``DAMD_VER``) of the file.
+
+        Returns
+        -------
+        kwargs : `dict`
+            Additional arguments for the constructor.
+        """
+        return {}
+
+    def _writeExtraHdus(self, fits):
+        """Write any HDUs that a subclass adds
+
+        Parameters
+        ----------
+        fits : `astropy.io.fits.HDUList`
+            FITS file being written.
+        """
+        pass
 
     @classmethod
     def read(cls, identity, dirName="."):
@@ -327,7 +356,7 @@ class PfsFiberArraySet:
         header = self.metadata.copy()
         header.update(self.flags.toFitsHeader())
         header = astropyHeaderFromDict(header)
-        header['DAMD_VER'] = (5, "PfsFiberArraySet datamodel version")
+        header['DAMD_VER'] = (6, "PfsFiberArraySet datamodel version")
         fits.append(astropy.io.fits.PrimaryHDU(header=header))
         fits.append(astropy.io.fits.ImageHDU(self.fiberId.astype(np.int32), name="FIBERID"))
 
@@ -357,6 +386,7 @@ class PfsFiberArraySet:
         lsf = lsfToDatamodel(self.lsf)
         if lsf is not None:
             lsf.toFits(fits)
+        self._writeExtraHdus(fits)
         with open(filename, "wb") as fd:
             fits.writeto(fd)
 
@@ -430,8 +460,8 @@ class PfsFiberArraySet:
         lsfList = [lsfToDatamodel(ss.lsf) for ss in spectraList]
         lsf = PfsLsf.merge(lsfList) if all(ll is not None for ll in lsfList) else None
         return cls(identity, fiberId[indices], wavelength[indices], flux[indices], mask[indices],
-                   sky[indices], norm[indices], covar[indices], flags, metadata if metadata else {}, notes,
-                   lsf)
+                   sky[indices], norm[indices], covar[indices], flags, metadata if metadata else {},
+                   notes[indices], lsf)
 
     def extractFiber(self, FiberArrayClass, pfsConfig, fiberId):
         """Extract a single fiber

@@ -1,5 +1,6 @@
 import numpy as np
 
+from .normCorrections import ARMS, MergedNormCorrections, NormCorrections, readArmCoord, writeArmCoord
 from .notes import makeNotesClass
 from .pfsSimpleSpectrum import PfsSimpleSpectrum
 from .pfsFiberArray import PfsFiberArray
@@ -34,7 +35,11 @@ class PfsArmNotes(PfsTable):
         Column("blackSpotDistance", np.float32, "Distance to nearest black spot center (mm)", np.nan),
         Column("blackSpotCorrection", np.float32, "Black spot flux correction", np.nan),
         Column("barycentricCorrection", np.float32, "Barycentric correction to be applied (km/s)", np.nan),
-        Column("pfiCorrection", np.float32, "PFI correction applied", np.nan),
+        Column("pfiCorrection", np.float32,
+               "PFI correction applied (version 0); product of the norm corrections - 1 (version 1)", np.nan),
+        Column("corrThetaPhi", np.float32, "Cobra position (theta, phi) correction factor applied", np.nan),
+        Column("corrFine", np.float32, "Per-fiber fine structure (theta, phi) correction factor applied",
+               np.nan),
     ]
 
 
@@ -49,6 +54,11 @@ class PfsArm(PfsFiberArraySet):
     filenameKeys = [("visit", int), ("arm", str), ("spectrograph", int)]
     NotesClass = PfsArmNotes
 
+    @property
+    def normCorrections(self) -> NormCorrections:
+        """The corrections applied to the norm (see `NormCorrections`)"""
+        return NormCorrections(self)
+
 
 class PfsMergedNotes(PfsTable):
     """Notes about spectral reduction for PfsMerged"""
@@ -59,7 +69,16 @@ class PfsMergedNotes(PfsTable):
         Column("blackSpotDistance", np.float32, "Distance to nearest black spot center (mm)", np.nan),
         Column("blackSpotCorrection", np.float32, "Black spot flux correction", np.nan),
         Column("barycentricCorrection", np.float32, "Barycentric correction applied (km/s)", np.nan),
-        Column("pfiCorrection", np.float32, "PFI correction applied", np.nan),
+        Column("pfiCorrection", np.float32, "PFI correction applied (copied from the first arm)", np.nan),
+    ] + [
+        Column(f"{name}_{arm}", np.float32, f"{doc} in the {arm} arm", np.nan)
+        for arm in ARMS for name, doc in (
+            ("pfiCorrection",
+             "PFI correction applied (version 0); product of the norm corrections - 1 (version 1)"),
+            ("blackSpotCorrection", "Black spot flux correction"),
+            ("corrThetaPhi", "Cobra position (theta, phi) correction factor applied"),
+            ("corrFine", "Per-fiber fine structure (theta, phi) correction factor applied"),
+        )
     ]
 
 
@@ -73,6 +92,57 @@ class PfsMerged(PfsFiberArraySet):
     filenameRegex = r"^pfsMerged-(\d{6})\.fits.*$"
     filenameKeys = [("visit", int)]
     NotesClass = PfsMergedNotes
+
+    def __init__(
+        self, identity, fiberId, wavelength, flux, mask, sky, norm, covar, flags, metadata, notes=None,
+        lsf=None, armCoord=None,
+    ):
+        self.armCoord = armCoord
+        """Which arms each pixel came from (`numpy.ndarray` of `float`, or `None`)
+
+        The arms' slots are b=0, r or m=1, n=2;  a pixel's value is the mean
+        slot of the arms that contributed to it, weighted as they were in the
+        combination.  So 1.3 means 70% r (or m) and 30% n.  NaN means no data.
+        """
+        super().__init__(identity, fiberId, wavelength, flux, mask, sky, norm, covar, flags, metadata, notes,
+                         lsf)
+
+    def validate(self):
+        super().validate()
+        if self.armCoord is not None:
+            assert self.armCoord.shape == (self.numSpectra, self.length)
+
+    def __getitem__(self, logical):
+        new = super().__getitem__(logical)
+        if self.armCoord is not None:
+            new.armCoord = self.armCoord[logical]
+        return new
+
+    @classmethod
+    def fromMerge(cls, spectraList, metadata=None):
+        merged = super().fromMerge(spectraList, metadata)
+        if all(getattr(ss, "armCoord", None) is not None for ss in spectraList):
+            armCoord = np.concatenate([ss.armCoord for ss in spectraList])
+            fiberId = np.concatenate([ss.fiberId for ss in spectraList])
+            merged.armCoord = armCoord[np.argsort(fiberId)]
+        return merged
+
+    @classmethod
+    def _readExtraHdus(cls, fits, version):
+        return dict(armCoord=readArmCoord(fits))
+
+    def _writeExtraHdus(self, fits):
+        if self.armCoord is not None:
+            writeArmCoord(fits, self.armCoord)
+
+    @property
+    def normCorrections(self) -> MergedNormCorrections:
+        """The corrections applied to the norm, combining the arms (see `MergedNormCorrections`)"""
+        return MergedNormCorrections(self)
+
+    def getNormCorrections(self, arm: str) -> NormCorrections:
+        """The corrections applied to the norm of one arm (see `NormCorrections`;  read-only)"""
+        return NormCorrections(self, arm)
 
 
 @inheritDocstrings
