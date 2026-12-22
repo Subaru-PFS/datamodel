@@ -143,7 +143,7 @@ class PfsTargetSpectra(Mapping[Target, PfsFiberArray]):
         -------
         self : ``cls``
             Constructed instance, from FITS file.
-
+        """
         def readData(hduName: str, dtype: type, mask=None) -> Union[np.ndarray, List[np.ndarray]]:
             """Read data from FITS file
 
