@@ -203,6 +203,8 @@ PfsFiberKernel
 --------------
 
 This class is used for the convolution kernels applied to fibers and images.
+It is deprecated: the 2D pipeline no longer produces fiber kernels, and the
+class is retained only so that existing files can be read.
 
 * 1: Initial version.
 

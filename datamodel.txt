@@ -299,7 +299,8 @@ I.e. if only visit 5830 were used, the r1 file would have ARM='r', SPECTROGRAPH=
 
 -=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-
 
-Convolution kernels applied to fiber traces and images:
+Convolution kernels applied to fiber traces and images
+(deprecated: no longer produced by the 2D pipeline, but existing files may still be read):
 
 HDU #0 PHDU             Metadata
 HDU #1 FIBERKERNEL      Convolution kernel data             [BINARY FITS TABLE]

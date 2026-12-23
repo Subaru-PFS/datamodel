@@ -12,9 +12,12 @@ __all__ = ("PfsFiberKernel",)
 
 
 class PfsFiberKernel:
-    """Fiber kernel
+    """Fiber kernel (deprecated)
 
     Applicable to a single spectrograph arm, used to convolve the fiber traces.
+
+    This class is deprecated: the 2D pipeline no longer produces fiber kernels.
+    It is retained only so that existing files can be read.
 
     Parameters
     ----------
