@@ -513,12 +513,20 @@ class PfsTableWithSeparateStrings(PfsTable):
             array = getattr(self, name)
             if not issubclass(dtype, str):
                 return array.astype(dtype)
-            unique = np.unique(array)
+            # Assign codes with a dict, which is much faster than sorting the
+            # entire array (as np.unique does) when there are few unique values.
+            # The codes are then remapped so they follow the sorted order.
+            lookup: dict[str, int] = {}
+            codes = np.fromiter(
+                (lookup.setdefault(value, len(lookup)) for value in array.flat),
+                dtype=np.int32,
+                count=array.size,
+            )
+            unique = sorted(lookup)
+            remap = np.empty(len(unique), dtype=np.int32)
+            remap[[lookup[value] for value in unique]] = np.arange(len(unique), dtype=np.int32)
             stringLookups[name] = dict(zip(unique, range(len(unique))))
-            mapped = np.zeros_like(array, dtype=np.int32)
-            for value, number in stringLookups[name].items():
-                mapped[array == value] = number
-            return mapped
+            return remap[codes].reshape(array.shape)
 
         columnArrays = {col.name: getArray(col.name, col.dtype) for col in self.schema}
         columns = [
