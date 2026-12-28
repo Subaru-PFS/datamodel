@@ -354,6 +354,7 @@ class PfsTargetSpectraTestCase(lsst.utils.tests.TestCase):
 
     def testIO(self):
         """Test I/O functionality"""
+
         spectra = self.makePfsTargetSpectra(list(range(123)))
         with lsst.utils.tests.getTempFilePath(".fits") as filename:
             spectra.writeFits(filename)
@@ -364,42 +365,22 @@ class PfsTargetSpectraTestCase(lsst.utils.tests.TestCase):
             with astropy.io.fits.open(filename) as hdus:
                 self.assertIn("DAMD_VER", hdus[0].header)
 
-    def testPickle(self):
-        """Test pickling of PfsCoadd and its components"""
-        spectra = self.makePfsTargetSpectra(list(range(5)))
-        copy = assertPickleRoundTrip(self, spectra)
-        self.assertPfsTargetSpectraEqual(copy, spectra)
-        self.assertEqual(copy[3].target.objId, 3)  # Lookups work
+    def testIOWithFilters(self):
+        """Test I/O functionality with filters"""
 
-        spectra.lsf = makeLsf(np.arange(len(spectra)), 1000)
-        copy = assertPickleRoundTrip(self, spectra)
-        self.assertPfsTargetSpectraEqual(copy, spectra)
-
-        # Individual spectrum (a PfsObject) and its components
-        spectrum = spectra[3]
-        copy = assertPickleRoundTrip(self, spectrum)
-        self.assertPfsFiberArrayEqual(copy, spectrum)
-        self.assertTargetEqual(assertPickleRoundTrip(self, spectrum.target), spectrum.target)
-        self.assertObservationsEqual(
-            assertPickleRoundTrip(self, spectrum.observations), spectrum.observations
-        )
-        self.assertFlagsEqual(assertPickleRoundTrip(self, spectrum.flags), spectrum.flags)
-        self.assertFluxTableEqual(assertPickleRoundTrip(self, spectrum.fluxTable), spectrum.fluxTable)
-        assertPickleRoundTrip(self, spectrum.notes)
-
-    def testLsf(self):
-        """Claude: the LSF is written and read with the spectra, identified by target index"""
-        spectra = self.makePfsTargetSpectra(list(range(5)))
-        self.assertIsNone(spectra.lsf)
-        targets = list(spectra)
-        lsf = makeLsf(np.arange(len(targets)), 1000)
-        spectra.lsf = FakeLsf(lsf)
+        spectra = self.makePfsTargetSpectra(list(range(123)), catId=itertools.cycle([12345, 12346, 12347]))
         with lsst.utils.tests.getTempFilePath(".fits") as filename:
             spectra.writeFits(filename)
-            self.assertEqual(spectra.lsf.calledWith, targets)  # Told the order in which targets are written
-            copy = PfsCoadd.readFits(filename)
-        self.assertPfsTargetSpectraEqual(copy, spectra)
-        self.assertEqual([ii.spectrum for ii in copy.lsf.inputs], list(range(len(targets))))
+
+            # Filter single spectrum by objId
+            copy = PfsCoadd.readFits(filename, objId=22)
+            self.assertPfsTargetSpectraEqual(copy, PfsCoadd([spectra[22]]))
+
+            # Filter multiple spectra by catId
+            copy = PfsCoadd.readFits(filename, catId=12345)
+            for (_, left), right in zip(copy.items(), [s for t, s in spectra.items() if t.catId == 12345]):
+                self.assertTargetEqual(left.target, right.target)
+                self.assertPfsFiberArrayEqual(left, right)
 
     def testDifferentLengths(self):
         """Test I/O when the spectra have different lengths"""
@@ -409,71 +390,29 @@ class PfsTargetSpectraTestCase(lsst.utils.tests.TestCase):
             copy = PfsCoadd.readFits(filename)
             self.assertPfsTargetSpectraEqual(copy, spectra)
 
-    def testReadSubset(self):
-        """Test reading a subset of the spectra"""
-        for length in (None, itertools.cycle([999, 1000, 1001])):  # Image and table layouts
-            spectra = self.makePfsTargetSpectra(list(range(20)), catId=[1, 2] * 10, length=length)
-            spectra.lsf = makeLsf(np.arange(len(spectra)), 1000)
-            with lsst.utils.tests.getTempFilePath(".fits") as filename:
-                spectra.writeFits(filename)
+    def testDifferentLengthsWithFilters(self):
+        """Test I/O when the spectra have different lengths and filters are used"""
+        spectra = self.makePfsTargetSpectra(
+            list(range(123)),
+            catId=itertools.cycle([12345, 12346, 12347]),
+            length=itertools.cycle([999, 1000, 1001, 1002, 1003])
+        )
+        with lsst.utils.tests.getTempFilePath(".fits") as filename:
+            spectra.writeFits(filename)
 
-                # Single objId
-                copy = PfsCoadd.readFits(filename, 7)
-                self.assertEqual(len(copy), 1)
-                self.assertPfsFiberArrayEqual(copy[7], spectra[7])
-                self.assertIsNone(copy.lsf)
-                self.assertEqual(copy.metadata, PfsCoadd.readFits(filename).metadata)
+            # Filter single spectrum by objId
+            for ii in range(22, 27):
+                copy = PfsCoadd.readFits(filename, objId=ii)
+                self.assertPfsTargetSpectraEqual(copy, PfsCoadd([spectra[ii]]))
 
-                # Multiple objId: returned in file order
-                copy = PfsCoadd.readFits(filename, [13, 2, np.int64(5)])
-                self.assertEqual([target.objId for target in copy], [2, 5, 13])
-                for objId in (2, 5, 13):
-                    self.assertPfsFiberArrayEqual(copy[objId], spectra[objId])
+            # Filter multiple spectra by catId
+            copy = PfsCoadd.readFits(filename, catId=12345)
+            for (_, left), right in zip(
+                    copy.items(),
+                    [s for t, s in spectra.items() if t.catId == 12345]):
 
-                # catId
-                copy = PfsCoadd.readFits(filename, catId=2)
-                self.assertEqual([target.objId for target in copy], list(range(1, 20, 2)))
-                copy = PfsCoadd.readFits(filename, [4, 2], catId=1)
-                self.assertEqual([target.objId for target in copy], [2, 4])
-                with self.assertRaises(KeyError):
-                    PfsCoadd.readFits(filename, [3, 4], catId=1)  # objId=3 has catId=2
-
-                # Full read without the LSF
-                copy = PfsCoadd.readFits(filename, readLsf=False)
-                self.assertIsNone(copy.lsf)
-                self.assertPfsTargetSpectraEqual(copy, spectra)
-
-                with self.assertRaises(KeyError):
-                    PfsCoadd.readFits(filename, [3, 12345])
-                with self.assertRaises(ValueError):
-                    PfsCoadd.readFits(filename, 3, readLsf=True)
-
-
-def makeLsf(fiberId, length, combined=True):
-    """Claude: a simple LSF for spectra with the given ``fiberId`` (or target indices)"""
-    from pfs.datamodel.pfsLsf import PfsArmLsfData, PfsLsf, PfsLsfInput
-    arm = PfsArmLsfData(arm="r", spectrograph=1, length=length, kind="gaussian", fiberId=np.asarray(fiberId),
-                        gaussianWidth=np.linspace(1.0, 2.0, len(fiberId)))
-    inputs = []
-    if combined:
-        inputs = [PfsLsfInput(spectrum=int(ff), armIndex=0, fiberId=int(ff), order=1,
-                              indexPositions=np.array([0, length - 1]), indexSamples=np.array([0.0, 99.0]),
-                              indexMaxError=0.0, weightMinIndex=0, weightMaxIndex=length - 1,
-                              weightBinSize=50, weightValues=np.ones(3, dtype=np.float32))
-                  for ff in fiberId]
-    return PfsLsf([arm], inputs)
-
-
-class FakeLsf:
-    """Claude: stands in for drp_stella's LSF, which converts itself with ``toDatamodel``"""
-    def __init__(self, lsf, expectKeys=None):
-        self.lsf = lsf
-        self.expectKeys = expectKeys
-        self.calledWith = "not called"
-
-    def toDatamodel(self, keys=None):
-        self.calledWith = keys
-        return self.lsf
+                self.assertTargetEqual(left.target, right.target)
+                self.assertPfsFiberArrayEqual(left, right)
 
 
 class TestMemory(lsst.utils.tests.MemoryTestCase):

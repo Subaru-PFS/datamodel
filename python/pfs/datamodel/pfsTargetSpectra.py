@@ -126,90 +126,125 @@ class PfsTargetSpectra(Mapping[Target, PfsFiberArray]):
         return target in self.spectra
 
     @classmethod
-    def readFits(
-        cls,
-        filename: str,
-        objId: Optional[Union[int, Iterable[int]]] = None,
-        *,
-        catId: Optional[int] = None,
-        readLsf: Optional[bool] = None,
-    ) -> "PfsTargetSpectra":
-        """Read from FITS file
-
-        A subset of the spectra may be read by specifying ``objId`` (and
-        optionally ``catId``). Only the selected spectra are read from the
-        file, which is much faster than reading everything.
+    def readFits(cls, filename: str, **kwargs) -> "PfsTargetSpectra":
+        """Read a collection of spectra from a FITS file, optionally
+        filtered by keyword arguments.
 
         Parameters
         ----------
         filename : `str`
             Filename of FITS file.
-        objId : `int` or iterable of `int`, optional
-            Object identifier(s) of the spectra to read. If not specified,
-            all spectra are read.
-        catId : `int`, optional
-            Catalog identifier of the spectra to read. If not specified, all
-            catalogs are read.
-        readLsf : `bool`, optional
-            Read the line-spread function? The default is to read it only when
-            reading all spectra. The line-spread function cannot be read when
-            reading a subset of the spectra.
+        **kwargs : `dict`
+            Keyword arguments to filter the spectra. The keys supported depend on the
+            subclass of `PfsTargetSpectra`. For example, the `PfsFiberArray` class supports
+            filtering by `targetType`, `catId`, and `objId`.
 
         Returns
         -------
         self : ``cls``
             Constructed instance, from FITS file.
-
-        Raises
-        ------
-        KeyError
-            If any of the requested ``objId`` is not present.
-        ValueError
-            If ``readLsf`` is requested when reading a subset.
         """
-        isSubset = objId is not None or catId is not None
-        if readLsf is None:
-            readLsf = not isSubset
-        elif readLsf and isSubset:
-            raise ValueError("Cannot read the LSF when reading a subset of the spectra")
+        def readData(hduName: str, dtype: type, mask=None) -> Union[np.ndarray, List[np.ndarray]]:
+            """Read data from FITS file
+
+            Parameters
+            ----------
+            hduName : `str`
+                Name of the HDU.
+            dtype : `type`
+                Data type.
+            mask : `np.ndarray`, optional
+                Mask to apply to the data. If provided, the data will be read as a masked array.
+
+            Returns
+            -------
+            data : `np.ndarray` or list of `np.ndarray`
+                Data read from FITS file.
+            """
+            hdu = fits[hduName]
+            if isinstance(hdu, (ImageHDU, CompImageHDU)):
+                if mask is None:
+                    return hdu.data.astype(dtype)
+                else:
+                    if hdu.data.ndim == 1:
+                        # Same for all spectra, such as wavelength, do not filter
+                        return hdu.data.astype(dtype)
+                    else:
+                        # Different for each spectrum, such as flux, do filter
+                        return hdu.data[mask].astype(dtype)
+            elif isinstance(hdu, BinTableHDU):
+                # This is a special case of storing variable length arrays in a table.
+                # Rows of 2D arrays are stored as columns of a table (e.g. covariance)
+                numRows = len(hdu.data.dtype)
+                if "row_0" in hdu.data.dtype.names:
+                    data: List[np.ndarray] = []
+                    for ii in range(len(hdu.data)):
+                        data.append(np.array([hdu.data[f"row_{jj}"][ii] for jj in range(numRows)], dtype=dtype))
+                    return data
+                if numRows == 1:
+                    # 1D array stored as a single column
+                    if mask is None:
+                        return [row["value"].astype(dtype) for row in hdu.data]
+                    else:
+                        return [row.astype(dtype) for row in hdu.data["value"][mask]]
+                else:
+                    # 2D array stored as multiple columns
+                    data: List[np.ndarray] = []
+                    if mask is not None:
+                        index = np.where(mask)[0]
+                    else:
+                        index = range(len(hdu.data))
+
+                    for ii in index:
+                        data.append(np.array(
+                            [hdu.data[f"row_{jj}"][ii] for jj in range(numRows)],
+                            dtype=dtype))
+
+                    return data
+                # raise RuntimeError(f"Cannot read data from HDU {hduName}")
+            else:
+                raise TypeError(f"HDU '{hduName}' is not an ImageHDU, CompImageHDU or BinTableHDU.")
 
         spectra = []
         with astropy.io.fits.open(filename) as fits:
-            header = astropyHeaderToDict(fits[0].header)
+            # Read the main headers and the list of targets.
+            header = fits[0].header
+            targetHdu = fits["TARGET"].data
 
-            targetTable = BinTableReader(fits["TARGET"])
-            rows = np.arange(targetTable.numRows)
-            if catId is not None:
-                rows = rows[targetTable.column("catId")[rows] == catId]
-            if objId is not None:
-                objIdList = [objId] if isinstance(objId, (int, np.integer)) else list(objId)
-                selectObjId = targetTable.column("objId")[rows]
-                missing = set(objIdList) - set(selectObjId.tolist())
-                if missing:
-                    raise KeyError(f"objId {sorted(missing)} not found in {filename}")
-                rows = rows[np.isin(selectObjId, objIdList)]
+            # If any keyword arguments are provided, filter the spectra
+            mask = None
+            for key, value in kwargs.items():
+                if key not in targetHdu.columns.names:
+                    raise KeyError(f"Keyword argument '{key}' not found in TARGET HDU.")
+                
+                if targetHdu.dtype[key].kind == "V":
+                    # Handle variable length string columns
+                    m = np.array([''.join(v) for v in targetHdu[key]]) == value
+                else:
+                    m = np.array(targetHdu[key]) == value
+                
+                mask = m if mask is None else mask & m
 
-            targetFluxTable = BinTableReader(fits["TARGETFLUX"])
-            targetFluxRows = targetFluxTable.groupRows("targetId")
-            observationsTable = BinTableReader(fits["OBSERVATIONS"])
-            observationsRows = observationsTable.groupRows("targetId")
-            haveObsTime = "obsTime" in observationsTable.names
-            haveExpTime = "expTime" in observationsTable.names
-            metadataTable = BinTableReader(fits["METADATA"])
-            fluxTableTable = BinTableReader(fits["FLUXTABLE"])
+            targetFluxHdu = fits["TARGETFLUX"].data
+            observationsHdu = fits["OBSERVATIONS"].data
+            wavelengthData = readData("WAVELENGTH", np.float64, mask=mask)
+            fluxData = readData("FLUX", np.float32, mask=mask)
+            maskData = readData("MASK", np.int32, mask=mask)
+            skyData = readData("SKY", np.float32, mask=mask)
+            covarData = readData("COVAR", np.float32, mask=mask)
+            covar2Data = readData("COVAR2", np.float32, mask=mask) if "COVAR2" in fits else None
+            metadataHdu = fits["METADATA"].data
+            fluxTableHdu = fits["FLUXTABLE"].data
             notesTable = cls.NotesClass.readHdu(fits)
 
-            wavelengthData = _readSpectralData(fits["WAVELENGTH"], rows, np.float64)
-            fluxData = _readSpectralData(fits["FLUX"], rows, np.float32)
-            maskData = _readSpectralData(fits["MASK"], rows, np.int32)
-            skyData = _readSpectralData(fits["SKY"], rows, np.float32)
-            covarData = _readSpectralData(fits["COVAR"], rows, np.float32)
-            covar2Data = _readSpectralData(fits["COVAR2"], rows) if "COVAR2" in fits else None
-            lsf = PfsLsf.fromFits(fits) if readLsf else None  # None if there isn't one
+            if mask is None:
+                targets = enumerate(targetHdu.targetId)
+            else:
+                targets = zip(np.where(mask)[0], targetHdu.targetId[mask])
 
-            for index, ii in enumerate(rows):
-                targetId = targetTable.column("targetId")[ii]
-                select = targetFluxRows.get(targetId, _EMPTY_ROWS)
+            for ii, (index, targetId) in enumerate(targets):
+                row = targetHdu[index]
+                select = targetFluxHdu.targetId == targetId
                 fiberFlux = dict(
                     zip(
                         (targetFluxTable.string("filterName", jj) for jj in select),
@@ -240,11 +275,18 @@ class PfsTargetSpectra(Mapping[Target, PfsFiberArray]):
                     observationsTable.column("expTime")[select] if haveExpTime else None,
                 )
 
-                assert metadataTable.column("targetId")[ii] == targetId
-                metadata = yaml.load(metadataTable.string("metadata", ii), Loader=_YamlLoader)
+                metadataRow = metadataHdu[index]
+                assert metadataRow["targetId"] == targetId
+
+                metadata = yaml.load(
+                    # This complicated conversion is required in order to preserve the newlines
+                    "".join(np.char.decode(metadataRow["metadata"].astype("S"))),
+                    Loader=yaml.SafeLoader,
+                )
                 flags = MaskHelper.fromFitsHeader(metadata, strip=True)
 
-                assert fluxTableTable.column("targetId")[ii] == targetId
+                fluxTableRow = fluxTableHdu[index]
+                assert fluxTableRow["targetId"] == targetId
                 fluxTable = FluxTable(
                     fluxTableTable.array("wavelength", ii),
                     fluxTableTable.array("flux", ii),
@@ -254,7 +296,7 @@ class PfsTargetSpectra(Mapping[Target, PfsFiberArray]):
                 )
 
                 notes = cls.PfsFiberArrayClass.NotesClass(
-                    **{col.name: getattr(notesTable, col.name)[ii] for col in notesTable.schema}
+                    **{col.name: getattr(notesTable, col.name)[index] for col in notesTable.schema}
                 )
 
                 # Wavelength: we might write a single array if everything has the same length and value
@@ -268,11 +310,11 @@ class PfsTargetSpectra(Mapping[Target, PfsFiberArray]):
                     target,
                     observations,
                     wavelength,
-                    fluxData[index],
-                    maskData[index],
-                    skyData[index],
-                    covarData[index],
-                    covar2Data[index] if covar2Data is not None else [],
+                    fluxData[ii],
+                    maskData[ii],
+                    skyData[ii],
+                    covarData[ii],
+                    covar2Data[ii] if covar2Data is not None else [],
                     flags,
                     metadata,
                     fluxTable,
