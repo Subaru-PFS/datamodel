@@ -51,6 +51,8 @@ class TempFitFlag(IntFlag):
     RVFITMULTIMODAL = 1 << 9        # "log L(RV) around best fit is multimodal"
     NODATA = 1 << 10                # No data to fit, possibly missing 2d output
     NORVPOLISH = 1 << 11            # RV polishing step failed or not performed
+    NOCOLOR = 1 << 12               # No broadband color available to constrain the fit
+    NOPHOTOMETRY = 1 << 13          # No broadband photometry available at all
 
 
 class ChemFitFlag(IntFlag):
