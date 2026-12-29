@@ -150,6 +150,10 @@ class PfsThetaPhiModel:
     modelId : `str`, optional
         A unique identifier for this model, recorded by the products fitted against it (e.g.
         `PfsThetaPhiFine`) and by the spectra it corrects;  a new one (a UUID) if not given.
+    gamma : `dict` mapping `str` to `tuple` of `float`, optional
+        The plane across the PFI in the sky's level relative to the quartz (after any screen correction),
+        indexed by arm:  (gamma_x, gamma_y), a fraction per mm of PFI x and y.  An arm with alpha but no
+        gamma has (0, 0).
     """
 
     def __init__(
@@ -170,6 +174,7 @@ class PfsThetaPhiModel:
         alphaSample: Dict[str, str],
         metadata: Optional[Dict[str, Any]] = None,
         modelId: Optional[str] = None,
+        gamma: Optional[Dict[str, Tuple[float, float]]] = None,
     ):
         self.modelId = str(modelId) if modelId is not None else uuid.uuid4().hex
         self.fiberId = np.asarray(fiberId, dtype=int)
@@ -186,6 +191,7 @@ class PfsThetaPhiModel:
         self.modelError = np.asarray(modelError, dtype=float)
         self.alpha = {str(aa): float(vv) for aa, vv in alpha.items()}
         self.alphaSample = {str(aa): str(ss) for aa, ss in alphaSample.items()}
+        self.gamma = {str(aa): (float(gg[0]), float(gg[1])) for aa, gg in (gamma or {}).items()}
         self.metadata = dict(metadata) if metadata else {}
         self._index = {int(fid): ii for ii, fid in enumerate(self.fiberId)}
         self.validate()
@@ -198,6 +204,7 @@ class PfsThetaPhiModel:
                      "modelError"):
             assert getattr(self, name).shape == (num,), name
         assert set(self.alphaSample) <= set(self.alpha)
+        assert set(self.gamma) <= set(self.alpha), "gamma for an arm without alpha"
 
     def __len__(self) -> int:
         """Return the number of fibers"""
@@ -303,6 +310,31 @@ class PfsThetaPhiModel:
         factor = np.where(self.isGood(fiberId), factor, np.nan)
         return np.where(isCobraHome, 1.0, factor)
 
+    def getSkyPlane(self, x: np.ndarray, y: np.ndarray, arm: str) -> np.ndarray:
+        """Return the factor by which to multiply the norm of a spectrum of the sky (``corrSky``)
+
+        The fiberNorms come from the dome quartz, which lights the PFI differently from the sky;  what any
+        screen correction leaves of the difference is a plane, 1 + gamma_x x + gamma_y y.  It has no constant
+        term (an overall level is the flux calibration's).
+
+        Parameters
+        ----------
+        x, y : array_like of `float`
+            Each fiber's position on the PFI (mm).
+        arm : `str`
+            Arm of the spectra (selects gamma).
+
+        Returns
+        -------
+        factor : `numpy.ndarray` of `float`
+            The correction factor;  1 if there's no gamma for this arm, NaN where the position is unknown.
+        """
+        if arm not in self.alpha:
+            raise KeyError(f"No alpha (or gamma) for arm {arm}: {sorted(self.alpha)}")
+        gx, gy = self.gamma.get(arm, (0.0, 0.0))
+        x, y = np.broadcast_arrays(np.asarray(x, dtype=float), np.asarray(y, dtype=float))
+        return 1.0 + gx*x + gy*y
+
     def isGood(self, fiberId: np.ndarray, badFlags: Optional[int] = None) -> np.ndarray:
         """Does each fiber have a usable model?
 
@@ -358,6 +390,10 @@ class PfsThetaPhiModel:
 
         fibers = fits["FIBERS"].data
         alpha = fits["ALPHA"].data
+        gamma = {}
+        if "GAMMA_X" in alpha.columns.names:   # optional:  a file without it has gamma = 0
+            gamma = {str(aa).strip(): (float(gx), float(gy)) for aa, gx, gy in
+                     zip(alpha["ARM"], alpha["GAMMA_X"], alpha["GAMMA_Y"])}
         return dict(
             fiberId=fibers["FIBERID"].astype(int),
             basis=basis,
@@ -375,6 +411,7 @@ class PfsThetaPhiModel:
             alphaSample={str(aa).strip(): str(ss).strip() for aa, ss in zip(alpha["ARM"], alpha["SAMPLE"])},
             metadata=metadata,
             modelId=modelId,
+            gamma=gamma,
         )
 
     @classmethod
@@ -450,6 +487,10 @@ class PfsThetaPhiModel:
         fits.append(BinTableHDU.from_columns([
             Column(name="ARM", format="1A", array=np.array(arms, dtype=str)),
             Column(name="ALPHA", format="D", array=np.array([self.alpha[aa] for aa in arms])),
+            Column(name="GAMMA_X", format="D", unit="1/mm",
+                   array=np.array([self.gamma.get(aa, (0.0, 0.0))[0] for aa in arms])),
+            Column(name="GAMMA_Y", format="D", unit="1/mm",
+                   array=np.array([self.gamma.get(aa, (0.0, 0.0))[1] for aa in arms])),
             Column(name="SAMPLE", format=f"{width}A",
                    array=np.array([self.alphaSample.get(aa, "") for aa in arms], dtype=str)),
         ], name="ALPHA", header=inherit))

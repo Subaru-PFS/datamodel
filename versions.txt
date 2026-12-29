@@ -198,7 +198,8 @@ This class is used for the pfsThetaPhiModel calib product:  the smooth model of 
 fiber's throughput as a function of cobra position.
 
 * 1: Initial version.
-* 2: delta (the cobraHome offset, per run) moved to PfsThetaPhiHome.
+* 2: delta (the cobraHome offset, per run) moved to PfsThetaPhiHome;  the ALPHA table gained
+  GAMMA_X and GAMMA_Y (the sky's plane across the PFI;  optional when reading).
 
 
 PfsThetaPhiHome

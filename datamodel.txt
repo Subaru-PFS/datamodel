@@ -1239,7 +1239,7 @@ HDU #0 PDU          Header:  DAMD_VER, MODEL_ID (a unique identifier, recorded b
 HDU #1 COEFFS       Coefficients c_k                      [64-bit FLOAT]  NFIBER*NCOEFF
 HDU #2 BASIS        The basis, in COEFFS order            [BINARY TABLE]  NCOEFF
 HDU #3 FIBERS       Per-fiber home angles and quality     [BINARY TABLE]  NFIBER
-HDU #4 ALPHA        alpha for each arm                    [BINARY TABLE]  NARM
+HDU #4 ALPHA        alpha and gamma for each arm          [BINARY TABLE]  NARM
 
 The BASIS table has columns THETA_HARMONIC (32-bit int, m_k), THETA_FUNC (string), PHI_HARMONIC (32-bit int,
 n_k) and PHI_FUNC (string).
@@ -1258,7 +1258,11 @@ The FLAGS bits are:
     EDGE = 0x10:  the cobra is shadowed at the edge of the PFI (advisory).
 A fiber with NO_MODEL or FIT_FAILED gets no correction.
 
-The ALPHA table has columns ARM (string), ALPHA (64-bit float) and SAMPLE (string:  what it was measured from).
+The ALPHA table has columns ARM (string), ALPHA (64-bit float), GAMMA_X and GAMMA_Y (64-bit float, a fraction per
+mm of PFI x and y) and SAMPLE (string:  what they were measured from).  gamma is the plane across the PFI in the
+sky's level relative to the quartz, after any screen correction:  a spectrum of the sky (not a lamp) has its norm
+multiplied by 1 + GAMMA_X x + GAMMA_Y y, where x, y is the fiber's PFI position (mm).  A file without GAMMA_X and
+GAMMA_Y is read with gamma = 0.
 
 Known limitation:  at phi below about 20 degrees, quartz light shows a component varying with theta and scaling
 with delta that the sky doesn't, so s (measured with quartz) is off for the sky by up to about 0.1 delta there.
