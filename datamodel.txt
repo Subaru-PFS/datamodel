@@ -1258,11 +1258,19 @@ The FLAGS bits are:
     EDGE = 0x10:  the cobra is shadowed at the edge of the PFI (advisory).
 A fiber with NO_MODEL or FIT_FAILED gets no correction.
 
-The ALPHA table has columns ARM (string), ALPHA (64-bit float), GAMMA_X and GAMMA_Y (64-bit float, a fraction per
-mm of PFI x and y) and SAMPLE (string:  what they were measured from).  gamma is the plane across the PFI in the
-sky's level relative to the quartz, after any screen correction:  a spectrum of the sky (not a lamp) has its norm
-multiplied by 1 + GAMMA_X x + GAMMA_Y y, where x, y is the fiber's PFI position (mm).  A file without GAMMA_X and
-GAMMA_Y is read with gamma = 0.
+The ALPHA table has columns ARM (string), ALPHA (64-bit float), GAMMA (NGAMMA 64-bit floats) and SAMPLE (string:
+what they were measured from), and header keywords GAMMAORD (32-bit int, the highest total order of gamma's
+polynomial) and GAMMARAD (64-bit float, mm, the scale of its positions).  gamma is the large-scale pattern across the
+PFI, fixed on the PFI, in the sky's level relative to the quartz after any screen correction:  a spectrum of the sky
+(not a lamp) has its norm multiplied by
+
+    1 + sum_k GAMMA_k T_i(x/GAMMARAD) T_j(y/GAMMARAD)
+
+where x, y is the fiber's PFI position (mm) and T_n is the Chebyshev polynomial of degree n (T_0 = 1, T_1(t) = t,
+T_{n+1}(t) = 2t T_n(t) - T_{n-1}(t)).  The terms k = 0, ..., NGAMMA - 1 run over total order n = i + j from 1 to
+GAMMAORD and, within an order, over j = 0, ..., n, so NGAMMA = GAMMAORD (GAMMAORD + 3)/2;  there is no constant
+term.  At GAMMAORD = 1 it is a plane, 1 + GAMMA_0 x/GAMMARAD + GAMMA_1 y/GAMMARAD.  A file without GAMMA is read
+with gamma = 0.
 
 Known limitation:  at phi below about 20 degrees, quartz light shows a component varying with theta and scaling
 with delta that the sky doesn't, so s (measured with quartz) is off for the sky by up to about 0.1 delta there.

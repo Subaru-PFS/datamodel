@@ -7,7 +7,7 @@ import numpy as np
 import lsst.utils.tests
 
 from pfs.datamodel.pfsThetaPhiModel import (
-    PfsThetaPhiModel, ThetaPhiModelFlag, evaluateThetaPhiBasis, makeThetaPhiBasis
+    PfsThetaPhiModel, ThetaPhiModelFlag, evaluateThetaPhiBasis, getGammaTerms, makeThetaPhiBasis
 )
 from pfs.datamodel.pfsThetaPhiHome import PfsThetaPhiHome
 
@@ -170,40 +170,67 @@ class PfsThetaPhiModelTestCase(lsst.utils.tests.TestCase):
         self.assertFloatsEqual(copy.evaluate(self.fiberId[3], theta, 45.0),
                                model.evaluate(self.fiberId[3], theta, 45.0))
 
-    def testSkyPlane(self):
-        """gamma:  the sky's plane, its default, and I/O"""
-        gamma = dict(r=(6.6e-5, 9.8e-5))
+    def testSkyCorrection(self):
+        """gamma at order 1:  a plane;  its default, and I/O"""
+        gamma = dict(r=(6.6e-5*250, 9.8e-5*250))                                  # Chebyshev in x/250, y/250
         model = self.makeModel(gamma=gamma)
         x = np.array([0.0, 100.0, -200.0, np.nan])
         y = np.array([0.0, -50.0, 150.0, 10.0])
-        self.assertFloatsEqual(model.getSkyPlane(x[:3], y[:3], "r"), 1 + 6.6e-5*x[:3] + 9.8e-5*y[:3])
-        self.assertTrue(np.isnan(model.getSkyPlane(x, y, "r")[3]))                 # unknown position
-        self.assertFloatsEqual(model.getSkyPlane(x[:3], y[:3], "b"), 1.0)          # alpha but no gamma
+        self.assertFloatsAlmostEqual(model.getSkyCorrection(x[:3], y[:3], "r"),
+                                     1 + 6.6e-5*x[:3] + 9.8e-5*y[:3], atol=1e-14)
+        self.assertTrue(np.isnan(model.getSkyCorrection(x, y, "r")[3]))            # unknown position
+        self.assertFloatsEqual(model.getSkyCorrection(x[:3], y[:3], "b"), 1.0)     # alpha but no gamma
         with self.assertRaises(KeyError):
-            model.getSkyPlane(x, y, "q")
+            model.getSkyCorrection(x, y, "q")
         with self.assertRaises(AssertionError):
             self.makeModel(gamma=dict(q=(0.0, 0.0)))                               # gamma without alpha
+        with self.assertRaises(AssertionError):
+            self.makeModel(gamma=dict(r=(0.0, 0.0, 0.0)))                          # wrong number of terms
         with lsst.utils.tests.getTempFilePath(".fits") as filename:
             model.writeFits(filename)
             copy = PfsThetaPhiModel.readFits(filename)
-        self.assertEqual(copy.gamma["r"], gamma["r"])
-        self.assertEqual(copy.gamma["b"], (0.0, 0.0))                              # written as 0
-        self.assertFloatsEqual(copy.getSkyPlane(x[:3], y[:3], "r"), model.getSkyPlane(x[:3], y[:3], "r"))
+        np.testing.assert_array_equal(copy.gamma["r"], gamma["r"])
+        np.testing.assert_array_equal(copy.gamma["b"], (0.0, 0.0))                 # written as 0
+        self.assertEqual((copy.gammaOrder, copy.gammaRadius), (1, 250.0))
+        self.assertFloatsEqual(copy.getSkyCorrection(x[:3], y[:3], "r"),
+                               model.getSkyCorrection(x[:3], y[:3], "r"))
 
-    def testSkyPlaneOldFile(self):
-        """A file written before GAMMA_X and GAMMA_Y is read with gamma = 0"""
+    def testSkyCorrectionPolynomial(self):
+        """gamma at order 3, against the Chebyshev polynomials written out, and I/O"""
+        self.assertEqual(getGammaTerms(3),
+                         [(1, 0), (0, 1), (2, 0), (1, 1), (0, 2), (3, 0), (2, 1), (1, 2), (0, 3)])
+        coeffs = self.rng.normal(0, 0.01, 9)
+        model = self.makeModel(gamma=dict(r=coeffs), gammaOrder=3, gammaRadius=224.0)
+        x = self.rng.uniform(-224, 224, 20)
+        y = self.rng.uniform(-224, 224, 20)
+        u, v = x/224.0, y/224.0
+        T = [lambda t: np.ones_like(t), lambda t: t, lambda t: 2*t**2 - 1, lambda t: 4*t**3 - 3*t]
+        expected = 1 + sum(cc*T[ii](u)*T[jj](v) for cc, (ii, jj) in zip(coeffs, getGammaTerms(3)))
+        self.assertFloatsAlmostEqual(model.getSkyCorrection(x, y, "r"), expected, atol=1e-14)
+        with lsst.utils.tests.getTempFilePath(".fits") as filename:
+            model.writeFits(filename)
+            copy = PfsThetaPhiModel.readFits(filename)
+        self.assertEqual((copy.gammaOrder, copy.gammaRadius), (3, 224.0))
+        np.testing.assert_array_equal(copy.gamma["r"], coeffs)
+        np.testing.assert_array_equal(copy.gamma["b"], np.zeros(9))
+        self.assertFloatsEqual(copy.getSkyCorrection(x, y, "r"), model.getSkyCorrection(x, y, "r"))
+
+    def testSkyCorrectionOldFile(self):
+        """A file written without GAMMA is read with gamma = 0"""
         model = self.makeModel()
         with lsst.utils.tests.getTempFilePath(".fits") as filename:
             model.writeFits(filename)
             with astropy.io.fits.open(filename) as fits:
                 alpha = fits["ALPHA"]
-                cols = [cc for cc in alpha.columns if not cc.name.startswith("GAMMA_")]
-                fits["ALPHA"] = astropy.io.fits.BinTableHDU.from_columns(cols, header=alpha.header,
-                                                                         name="ALPHA")
+                cols = [cc for cc in alpha.columns if cc.name != "GAMMA"]
+                header = alpha.header.copy()
+                for key in ("GAMMAORD", "GAMMARAD"):
+                    del header[key]
+                fits["ALPHA"] = astropy.io.fits.BinTableHDU.from_columns(cols, header=header, name="ALPHA")
                 fits.writeto(filename, overwrite=True)
             copy = PfsThetaPhiModel.readFits(filename)
         self.assertEqual(copy.gamma, {})
-        self.assertFloatsEqual(copy.getSkyPlane(np.array([100.0]), np.array([50.0]), "r"), 1.0)
+        self.assertFloatsEqual(copy.getSkyCorrection(np.array([100.0]), np.array([50.0]), "r"), 1.0)
 
     def testBadBasis(self):
         """A BASIS table that disagrees with ORDER is refused"""

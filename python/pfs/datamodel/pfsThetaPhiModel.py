@@ -31,7 +31,8 @@ import astropy.io.fits
 
 from .utils import astropyHeaderFromDict, astropyHeaderToDict
 
-__all__ = ("ThetaPhiModelFlag", "makeThetaPhiBasis", "evaluateThetaPhiBasis", "PfsThetaPhiModel")
+__all__ = ("ThetaPhiModelFlag", "makeThetaPhiBasis", "evaluateThetaPhiBasis", "getGammaTerms",
+           "PfsThetaPhiModel")
 
 
 class ThetaPhiModelFlag(enum.IntFlag):
@@ -112,6 +113,25 @@ def evaluateThetaPhiBasis(basis: Sequence[BasisFunction], theta: np.ndarray, phi
     return np.stack([funcs[tf](it*theta)*funcs[pf](ip*phi) for it, tf, ip, pf in basis], axis=-1)
 
 
+def getGammaTerms(order: int) -> List[Tuple[int, int]]:
+    """The terms of gamma's polynomial, in the order of its coefficients
+
+    Each term is T_i(x/R) T_j(y/R), with T_n the Chebyshev polynomials;  the terms run over total order
+    n = i + j from 1 to ``order`` (there is no constant term) and, within an order, j = 0, ..., n.
+
+    Parameters
+    ----------
+    order : `int`
+        The highest total order (1:  a plane, terms (1, 0) and (0, 1)).
+
+    Returns
+    -------
+    terms : `list` of (`int`, `int`)
+        The (i, j) of each term.
+    """
+    return [(nn - jj, jj) for nn in range(1, order + 1) for jj in range(nn + 1)]
+
+
 class PfsThetaPhiModel:
     """The smooth (theta, phi) throughput model of every fiber in the PFI
 
@@ -150,10 +170,15 @@ class PfsThetaPhiModel:
     modelId : `str`, optional
         A unique identifier for this model, recorded by the products fitted against it (e.g.
         `PfsThetaPhiFine`) and by the spectra it corrects;  a new one (a UUID) if not given.
-    gamma : `dict` mapping `str` to `tuple` of `float`, optional
-        The plane across the PFI in the sky's level relative to the quartz (after any screen correction),
-        indexed by arm:  (gamma_x, gamma_y), a fraction per mm of PFI x and y.  An arm with alpha but no
-        gamma has (0, 0).
+    gamma : `dict` mapping `str` to array_like of `float`, optional
+        The large-scale pattern across the PFI in the sky's level relative to the quartz (after any screen
+        correction), indexed by arm:  the coefficients of a 2-D Chebyshev polynomial in PFI x/gammaRadius and
+        y/gammaRadius, in the order of `getGammaTerms` (gammaOrder).  An arm with alpha but no gamma has
+        zeros.
+    gammaOrder : `int`, optional
+        The highest total order of gamma's polynomial (1:  a plane).  There is no constant term.
+    gammaRadius : `float`, optional
+        The scale of gamma's positions (mm).
     """
 
     def __init__(
@@ -174,7 +199,9 @@ class PfsThetaPhiModel:
         alphaSample: Dict[str, str],
         metadata: Optional[Dict[str, Any]] = None,
         modelId: Optional[str] = None,
-        gamma: Optional[Dict[str, Tuple[float, float]]] = None,
+        gamma: Optional[Dict[str, Sequence[float]]] = None,
+        gammaOrder: int = 1,
+        gammaRadius: float = 250.0,
     ):
         self.modelId = str(modelId) if modelId is not None else uuid.uuid4().hex
         self.fiberId = np.asarray(fiberId, dtype=int)
@@ -191,7 +218,9 @@ class PfsThetaPhiModel:
         self.modelError = np.asarray(modelError, dtype=float)
         self.alpha = {str(aa): float(vv) for aa, vv in alpha.items()}
         self.alphaSample = {str(aa): str(ss) for aa, ss in alphaSample.items()}
-        self.gamma = {str(aa): (float(gg[0]), float(gg[1])) for aa, gg in (gamma or {}).items()}
+        self.gammaOrder = int(gammaOrder)
+        self.gammaRadius = float(gammaRadius)
+        self.gamma = {str(aa): np.asarray(gg, dtype=float) for aa, gg in (gamma or {}).items()}
         self.metadata = dict(metadata) if metadata else {}
         self._index = {int(fid): ii for ii, fid in enumerate(self.fiberId)}
         self.validate()
@@ -205,6 +234,10 @@ class PfsThetaPhiModel:
             assert getattr(self, name).shape == (num,), name
         assert set(self.alphaSample) <= set(self.alpha)
         assert set(self.gamma) <= set(self.alpha), "gamma for an arm without alpha"
+        assert self.gammaOrder >= 1 and self.gammaRadius > 0
+        numTerms = len(getGammaTerms(self.gammaOrder))
+        for arm, gg in self.gamma.items():
+            assert gg.shape == (numTerms,), f"gamma for {arm}: need {numTerms} coefficients"
 
     def __len__(self) -> int:
         """Return the number of fibers"""
@@ -310,12 +343,13 @@ class PfsThetaPhiModel:
         factor = np.where(self.isGood(fiberId), factor, np.nan)
         return np.where(isCobraHome, 1.0, factor)
 
-    def getSkyPlane(self, x: np.ndarray, y: np.ndarray, arm: str) -> np.ndarray:
+    def getSkyCorrection(self, x: np.ndarray, y: np.ndarray, arm: str) -> np.ndarray:
         """Return the factor by which to multiply the norm of a spectrum of the sky (``corrSky``)
 
         The fiberNorms come from the dome quartz, which lights the PFI differently from the sky;  what any
-        screen correction leaves of the difference is a plane, 1 + gamma_x x + gamma_y y.  It has no constant
-        term (an overall level is the flux calibration's).
+        screen correction leaves of the difference is fixed on the PFI and smooth:  1 + sum_k gamma_k
+        T_i(x/R) T_j(y/R), with T_n the Chebyshev polynomials, (i, j) from `getGammaTerms` and R gammaRadius
+        (so at order 1, a plane).  It has no constant term (an overall level is the flux calibration's).
 
         Parameters
         ----------
@@ -331,9 +365,16 @@ class PfsThetaPhiModel:
         """
         if arm not in self.alpha:
             raise KeyError(f"No alpha (or gamma) for arm {arm}: {sorted(self.alpha)}")
-        gx, gy = self.gamma.get(arm, (0.0, 0.0))
         x, y = np.broadcast_arrays(np.asarray(x, dtype=float), np.asarray(y, dtype=float))
-        return 1.0 + gx*x + gy*y
+        factor = np.ones(x.shape, dtype=float)
+        if arm not in self.gamma:
+            return np.where(np.isfinite(x) & np.isfinite(y), factor, np.nan)
+        u, v = x/self.gammaRadius, y/self.gammaRadius
+        Tu = [np.polynomial.chebyshev.chebval(u, [0]*nn + [1]) for nn in range(self.gammaOrder + 1)]
+        Tv = [np.polynomial.chebyshev.chebval(v, [0]*nn + [1]) for nn in range(self.gammaOrder + 1)]
+        for (ii, jj), gg in zip(getGammaTerms(self.gammaOrder), self.gamma[arm]):
+            factor += gg*Tu[ii]*Tv[jj]
+        return factor
 
     def isGood(self, fiberId: np.ndarray, badFlags: Optional[int] = None) -> np.ndarray:
         """Does each fiber have a usable model?
@@ -391,9 +432,13 @@ class PfsThetaPhiModel:
         fibers = fits["FIBERS"].data
         alpha = fits["ALPHA"].data
         gamma = {}
-        if "GAMMA_X" in alpha.columns.names:   # optional:  a file without it has gamma = 0
-            gamma = {str(aa).strip(): (float(gx), float(gy)) for aa, gx, gy in
-                     zip(alpha["ARM"], alpha["GAMMA_X"], alpha["GAMMA_Y"])}
+        alphaHeader = fits["ALPHA"].header
+        gammaOrder = int(alphaHeader.get("GAMMAORD", 1))
+        gammaRadius = float(alphaHeader.get("GAMMARAD", 250.0))
+        if "GAMMA" in alpha.columns.names:   # optional:  a file without it has gamma = 0
+            numTerms = len(getGammaTerms(gammaOrder))
+            gamma = {str(aa).strip(): np.asarray(gg, dtype=float).reshape(numTerms) for aa, gg in
+                     zip(alpha["ARM"], alpha["GAMMA"])}
         return dict(
             fiberId=fibers["FIBERID"].astype(int),
             basis=basis,
@@ -412,6 +457,8 @@ class PfsThetaPhiModel:
             metadata=metadata,
             modelId=modelId,
             gamma=gamma,
+            gammaOrder=gammaOrder,
+            gammaRadius=gammaRadius,
         )
 
     @classmethod
@@ -483,17 +530,21 @@ class PfsThetaPhiModel:
         ], name="FIBERS", header=inherit))
 
         arms = sorted(self.alpha)
+        numTerms = len(getGammaTerms(self.gammaOrder))
+        alphaHeader = Header()
+        alphaHeader["INHERIT"] = True
+        alphaHeader["GAMMAORD"] = (self.gammaOrder, "highest total order of gamma's Chebyshev polynomial")
+        alphaHeader["GAMMARAD"] = (self.gammaRadius, "mm, scale of gamma's positions")
         width = max([len(self.alphaSample.get(aa, "")) for aa in arms] + [1])
+        gammas = np.array([self.gamma.get(aa, np.zeros(numTerms)) for aa in arms])
+        gammas = gammas.reshape(len(arms), numTerms)
         fits.append(BinTableHDU.from_columns([
             Column(name="ARM", format="1A", array=np.array(arms, dtype=str)),
             Column(name="ALPHA", format="D", array=np.array([self.alpha[aa] for aa in arms])),
-            Column(name="GAMMA_X", format="D", unit="1/mm",
-                   array=np.array([self.gamma.get(aa, (0.0, 0.0))[0] for aa in arms])),
-            Column(name="GAMMA_Y", format="D", unit="1/mm",
-                   array=np.array([self.gamma.get(aa, (0.0, 0.0))[1] for aa in arms])),
+            Column(name="GAMMA", format=f"{numTerms}D", array=gammas),
             Column(name="SAMPLE", format=f"{width}A",
                    array=np.array([self.alphaSample.get(aa, "") for aa in arms], dtype=str)),
-        ], name="ALPHA", header=inherit))
+        ], name="ALPHA", header=alphaHeader))
 
     def writeFits(self, filename: str):
         """Write to FITS file
