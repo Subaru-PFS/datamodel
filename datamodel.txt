@@ -1337,7 +1337,9 @@ The file has several HDUs:
 HDU #0 PDU      Header:  DAMD_VER, KERNEL (= matern32sum, the form above), NTERM (number of kernel terms),
                 ANGLE_UNIT, THETA0, PHI0, THETA_WRAP, ARM, SOURCE, SMOOTH_ID (the MODEL_ID of the
                 pfsThetaPhiModel the layer was fitted against), the runs
-                pooled, the error model (ERR_N, ERR_D*, ERR_G*), CALIB_DATE and provenance
+                pooled, the error model (ERR_N, ERR_D*, ERR_G*), the fit's variance terms (VAR_E, the
+                variance of the training data in %^2;  N_NOISE and D_DRIFT, the noise and within-night
+                drift as fractions of VAR_E), CALIB_DATE and provenance
 HDU #1 FIBERS   Per-fiber kernel, points and flags       [BINARY TABLE]  NFIBER
 HDU #2 POINTS   The training points, contiguous by fiber [BINARY TABLE]  NPOINT (in all)
 
@@ -1360,11 +1362,14 @@ The training data are in a separate QA product, not read by the pipeline:
 
     "thetaPhiFineQa-%s-%s.fits" % (calibDate, arm)
 
-with one binary table HDU, THETAPHIFINEQA, of one row per point:  fiberId (32-bit int), visit (32-bit int),
-night (string), source (string:  sky or quartz), theta and phi (32-bit float, degrees), y (32-bit float:  the
-residual from the smooth model, a fraction), sigma (32-bit float:  its error), used (logical:  in the training
-set?) and looPred (32-bit float:  the prediction leaving the point's night out).  The string columns are stored
-in separate HDUs, as for other tables of this kind.
+with one binary table HDU, THETAPHIFINEQA, of one row per fiber per sky visit, used or not:  fiberId (32-bit
+int), visit (32-bit int), night (string:  ISO date of the evening), source (string:  sky or quartz), theta and
+phi (32-bit float, degrees), y (32-bit float:  the residual from the smooth model, a fraction, after removing a
+per-visit polynomial in (x, y) and spectrograph offsets and the fiber's median over its run), sigma (32-bit
+float:  the layer's noise term, sqrt(N_NOISE*VAR_E)/100 with VAR_E in %^2, the same for every point), used
+(logical:  in the training set?  Points near a black spot or clipped are not) and looPred (32-bit float:  the
+layer's prediction from the fiber's points on other nights;  NaN if not used).  The string columns are stored in
+separate HDUs, as for other tables of this kind.  At present source is always sky.
 
 
 -=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-

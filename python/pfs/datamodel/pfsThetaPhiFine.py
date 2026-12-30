@@ -414,8 +414,10 @@ class PfsThetaPhiFine:
 class ThetaPhiFineQa(PfsTableWithSeparateStrings):
     """QA for a fine layer (`PfsThetaPhiFine`):  its training data and held-out predictions
 
-    One row per point.  Nothing in the pipeline reads it;  it is enough to refit the layer (the weights
-    follow from ``y``, ``sigma`` and the kernel) and to redo its validation.
+    One row per point, including those dropped from the training set (``used`` false:  near a black spot,
+    or clipped;  their ``looPred`` is NaN).  Nothing in the pipeline reads it;  it is enough to refit the
+    layer (the weights follow from the used points' ``y``, ``sigma`` and the kernel) and to redo its
+    validation.
     """
 
     schema = [
